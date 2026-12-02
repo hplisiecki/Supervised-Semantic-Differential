@@ -194,7 +194,7 @@ def test_view_save_k_caps_rows_all_views(pls_result, tmp_path, label, getter):
 
 
 # ---------------------------------------------------------------------------
-# ScalarView.save("out.csv", k=0) is a silent no-op or pins
+# ScalarView.save("out.csv", k=0) ignores k and still writes its single row
 # ---------------------------------------------------------------------------
 
 def test_scalar_view_save_k_zero(pls_result, tmp_path):
@@ -238,7 +238,7 @@ def test_report_save_unknown_extension_raises(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Bonus: Report.save() round-trips for non-binary narrative formats
+# Report.save() writes each narrative format with the report title in it
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("ext", NARRATIVE_EXTS)
@@ -256,7 +256,7 @@ def test_report_save_narrative_exists_nonempty(tmp_path, ext):
 
 
 # ---------------------------------------------------------------------------
-# Bonus: JSON narrative round-trip preserves title
+# Report.save("out.json") round-trip preserves title
 # ---------------------------------------------------------------------------
 
 def test_report_save_json_roundtrip(tmp_path):
@@ -332,3 +332,11 @@ def test_clusters_docx_group_pair_without_texts(group_result_2g, tmp_path):
     assert captions == [f"Positive semantic clusters (+β̂ → toward {pair.g1})",
                         f"Negative semantic clusters (−β̂ → toward {pair.g2})"]
     assert all(t[0] == ["No.", "Size", "Top Words"] for t in tables)
+
+
+def test_multi_key_save_raises_on_safe_name_collision(tmp_path):
+    from ssdiff.results.paired_view import _paired_save
+
+    views = {"a b": None, "a_b": None}
+    with pytest.raises(ValueError, match="same file or sheet name 'a_b'"):
+        _paired_save("words", views, tmp_path / "words.csv", key_to_str=str)

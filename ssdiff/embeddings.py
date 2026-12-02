@@ -100,10 +100,9 @@ class Embeddings:
     def __setstate__(self, state: dict) -> None:
         """Restore from pickle state, migrating legacy attribute names.
 
-        Handles legacy renames introduced before v1.0
-        (``_l2_normalized`` → ``l2_normalized``, ``_abtt_m`` /
-        ``abtt_m`` → ``abtt``) and drops obsolete attributes from older
-        pickles (``_normed_vectors``, ``_is_unit_normed``).
+        Renames attributes from older pickles (``_l2_normalized`` →
+        ``l2_normalized``, ``_abtt_m`` / ``abtt_m`` → ``abtt``) and drops
+        ones that no longer exist (``_normed_vectors``, ``_is_unit_normed``).
         """
         if "_l2_normalized" in state and "l2_normalized" not in state:
             state["l2_normalized"] = state.pop("_l2_normalized")

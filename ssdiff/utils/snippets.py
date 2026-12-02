@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -121,8 +121,7 @@ def _precompute_doc_arrays(
     """
     Build SIF-weighted token matrix once per doc:
       - w      : (N,) SIF weights
-      - V      : (N, d) unit vectors (zeros for OOV)
-      - W      : (N, d) = w[:,None]*V
+      - W      : (N, d) = w[:,None] * unit vectors (zero rows for OOV)
       - CW     : (N+1, d) cumulative sum with leading zero row
     """
     toks = D.doc_lemmas
@@ -141,24 +140,18 @@ def _precompute_doc_arrays(
             count=N,
         )
 
-    # vectors (unit rows; zero if OOV)
-    V = np.zeros((N, d), dtype=np.float64)
-    hit = np.zeros(N, dtype=bool)
+    W = np.zeros((N, d), dtype=np.float64)
     for i, t in enumerate(toks):
         if t in embeddings:
-            V[i] = embeddings.get_vector(t, norm=True)
-            hit[i] = True
-
-    W = V * w[:, None]
+            W[i] = embeddings.get_vector(t, norm=True)
+    W *= w[:, None]
     CW = np.vstack([np.zeros((1, d), dtype=np.float64), np.cumsum(W, axis=0)])
     return dict(
         N=N,
         toks=toks,
         w=w,
-        V=V,
         W=W,
         CW=CW,
-        hit=hit,
         token_to_sent=D.token_to_sent,
         sents_surface=D.sents_surface,
         doc_id=D.doc_id,
@@ -243,42 +236,6 @@ def _serial(n_jobs) -> bool:
     return n_jobs == 1 or sys.platform == "emscripten"
 
 
-def _precompute_all_docs(
-    pre_docs: list[PreprocessedDoc],
-    embeddings,
-    sif_a,
-    global_wc,
-    total_tokens,
-    n_jobs: int,
-) -> list[dict[str, Any]]:
-    """
-    Precompute per-doc arrays in parallel.
-    Returns list of per-doc dicts with precomputed arrays.
-    """
-    doclikes = list(_iter_doclikes(pre_docs))
-    if _serial(n_jobs):
-        results = [
-            _precompute_doc_arrays(embeddings, D, sif_a, global_wc, total_tokens)
-            for D in doclikes
-        ]
-        return [r for r in results if r.get("N", 0) > 0]
-    # Threaded precompute (BLAS inside get_vector won't block; read-only embeddings is safe)
-    results: list[dict[str, Any] | None] = [None] * len(doclikes)
-    with ThreadPoolExecutor(
-        max_workers=(None if n_jobs in (-1, 0, None) else int(n_jobs))
-    ) as ex:
-        futs = {
-            ex.submit(
-                _precompute_doc_arrays, embeddings, D, sif_a, global_wc, total_tokens
-            ): idx
-            for idx, D in enumerate(doclikes)
-        }
-        for f in as_completed(futs):
-            idx = futs[f]
-            results[idx] = f.result()
-    return [r for r in results if r is not None and r.get("N", 0) > 0]
-
-
 def _parallel_collect(
     worker,
     items: list,
@@ -301,18 +258,25 @@ def _parallel_collect(
         return [r for f in futs if (r := f.result()) is not None]
 
 
-def _collect_all_occurrences(
-    doc_arrays: list[dict[str, Any]],
-    seeds_set: set[str],
-    token_window: int,
+def _collect_per_doc(
+    pre_docs: list[PreprocessedDoc],
+    embeddings,
+    sif_a,
+    global_wc,
+    total_tokens,
+    worker,
     n_jobs: int,
     verbose: bool = False,
-    desc: str = "Snippets: occurrences",
+    desc: str = "",
 ) -> list[dict[str, Any]]:
-    """Collect all occurrences from all docs based on seeds_set and token_window."""
+    """Build each doc's token arrays and run *worker* on them in one step.
+
+    Only the docs in flight hold their (N, d) arrays; building every doc's
+    arrays before collecting would need about 2 * 8 * d bytes per corpus token.
+    """
     return _parallel_collect(
-        lambda DA: _collect_occurrences_for_doc(DA, seeds_set, token_window),
-        doc_arrays, n_jobs, verbose, desc,
+        lambda D: worker(_precompute_doc_arrays(embeddings, D, sif_a, global_wc, total_tokens)),
+        list(_iter_doclikes(pre_docs)), n_jobs, verbose, desc,
     )
 
 
@@ -388,20 +352,6 @@ def _collect_sentence_occurrences_for_doc(
     )
 
 
-def _collect_sentence_occurrences(
-    doc_arrays: list[dict[str, Any]],
-    token_window: int,
-    n_jobs: int,
-    verbose: bool = False,
-    desc: str = "Snippets: sentences",
-) -> list[dict[str, Any]]:
-    """Fallback collector when seeds_set is empty: one occurrence per sentence."""
-    return _parallel_collect(
-        lambda DA: _collect_sentence_occurrences_for_doc(DA, token_window),
-        doc_arrays, n_jobs, verbose, desc,
-    )
-
-
 #####################
 def _collect_doc_occurrences_for_doc(
     DA: dict[str, Any],
@@ -456,19 +406,6 @@ def _collect_doc_occurrences_for_doc(
         meta=meta,
         essay_surface=essay_surface,
         essay_lemmas=essay_lemmas,
-    )
-
-
-def _collect_doc_occurrences(
-    doc_arrays: list[dict[str, Any]],
-    n_jobs: int,
-    verbose: bool = False,
-    desc: str = "Snippets: docs",
-) -> list[dict[str, Any]]:
-    """One occurrence per doc, based on *whole text*."""
-    return _parallel_collect(
-        _collect_doc_occurrences_for_doc,
-        doc_arrays, n_jobs, verbose, desc,
     )
 
 
@@ -584,31 +521,17 @@ def cluster_snippets_by_centroids(
 
     T = np.vstack(targets)  # (K, d)
 
-    # 1) precompute per-doc arrays once (parallel)
-    doc_arrays = _precompute_all_docs(
-        pre_docs, embeddings, sif_a, global_wc, total_tokens, n_jobs
+    # 1) occurrences: seed windows with seeds, else one per whole text
+    if seeds_set:
+        worker = lambda DA: _collect_occurrences_for_doc(DA, seeds_set, token_window)  # noqa: E731
+        desc = "Snippets: occurrences"
+    else:
+        worker, desc = _collect_doc_occurrences_for_doc, "Snippets: docs"
+    occs = _collect_per_doc(
+        pre_docs, embeddings, sif_a, global_wc, total_tokens, worker, n_jobs, verbose, desc
     )
 
-    # 2) collect occurrences:
-    #    - if we have seeds -> seed-based windows
-    #    - if no seeds      -> fallback to *whole-text* occurrences
-    if seeds_set:
-        occs = _collect_all_occurrences(
-            doc_arrays,
-            seeds_set,
-            token_window,
-            n_jobs,
-            verbose,
-        )
-    else:
-        occs = _collect_doc_occurrences(
-            doc_arrays,
-            n_jobs,
-            verbose,
-            desc="Snippets: docs",
-        )
-
-    # 3) score all occurrences against all targets in one BLAS call
+    # 2) score all occurrences against all targets in one BLAS call
     rows: list[dict] = []
     for occ in occs:
         Omat = occ["occ_mat"]  # (m, d)
@@ -707,22 +630,18 @@ def snippets_along_beta(
     b_unit = unit_vector(getattr(ssd, "gradient", ssd.beta))
     seeds_set = set(seeds or getattr(ssd, "lexicon", []))
 
-    # 1) precompute per-doc arrays once (parallel)
-    doc_arrays = _precompute_all_docs(
-        pre_docs, embeddings, sif_a, global_wc, total_tokens, n_jobs
+    # 1) occurrences: seed windows with seeds, else one per sentence
+    if seeds_set:
+        worker = lambda DA: _collect_occurrences_for_doc(DA, seeds_set, token_window)  # noqa: E731
+        desc = "Snippets: occurrences"
+    else:
+        worker = lambda DA: _collect_sentence_occurrences_for_doc(DA, token_window)  # noqa: E731
+        desc = "Snippets: sentences"
+    occs = _collect_per_doc(
+        pre_docs, embeddings, sif_a, global_wc, total_tokens, worker, n_jobs, verbose, desc
     )
 
-    # 2) collect occurrences:
-    #    - seed-based if seeds_set not empty
-    #    - sentence-based fallback if no seeds
-    if seeds_set:
-        occs = _collect_all_occurrences(
-            doc_arrays, seeds_set, token_window, n_jobs, verbose
-        )
-    else:
-        occs = _collect_sentence_occurrences(doc_arrays, token_window, n_jobs, verbose)
-
-    # 3) score against +/-beta in one go
+    # 2) score against +/-beta in one go
     rows_pos: list[dict] = []
     rows_neg: list[dict] = []
     for occ in occs:

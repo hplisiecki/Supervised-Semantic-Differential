@@ -235,16 +235,14 @@ class _Opts(NamedTuple):
     clitics: tuple
     by_len: dict
     # Chunk text -> (keys, rows, spans relative to the chunk). A chunk's tokens
-    # depend on nothing but its text and the pack, and most chunks repeat: in
-    # one 985k-chunk corpus, 9% of chunks are distinct, so tokenizing a
-    # corpus mostly reuses earlier answers.
+    # depend on nothing but its text and the pack, and in real corpora most
+    # chunks repeat, so tokenizing a corpus mostly reuses earlier answers.
     chunks: dict
 
 
 # The chunk cache is emptied when it reaches this size. An entry takes about
-# 455 bytes (measured on one 985k-chunk corpus), so the bound keeps it near
-# 115 MB, which matters under Pyodide's 4 GB; frequent chunks come back within
-# a few texts after a reset.
+# 455 bytes, so the bound keeps it near 115 MB, which matters under Pyodide's
+# 4 GB; frequent chunks come back within a few texts after a reset.
 _CHUNK_CACHE_MAX = 250_000
 
 

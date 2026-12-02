@@ -135,8 +135,8 @@ pred = res.predict(new_texts)
 
 | tag | full name | use it for |
 |---|---|---|
-| `en`, `en-dolma`, `default` | `en-glove2024-dolma-1` | informal or recent text: comments, social media, open survey answers, forums |
-| `en-wiki` | `en-glove2024-wikigiga-1` | formal text: news, essays, reports, older press |
+| `en`, `en-dolma`, `default` | `en-glove2024-dolma-2` | informal or recent text: comments, social media, open survey answers, forums |
+| `en-wiki` | `en-glove2024-wikigiga-2` | formal text: news, essays, reports, older press |
 
 A full name always means the same file, and it is what `report()` and `ssd.tokenizer` record, so use it in scripts whose results must be reproducible. A tag means the same pack for a given ssdiff version, and a later version can move it to a newer pack. Loading by tag prints one line that names the pack.
 
@@ -338,7 +338,7 @@ result = ssd.fit_regression(
 | `ssd_gradients` | `int` | `1` | Number of gradients returned, in `[1, K]`. At 1 the result is the standard fit alone. See [Several gradients](#several-gradients). |
 | `gradients` | `"profiles" \| "factors"` | `"profiles"` | How the N parts are made at `ssd_gradients > 1`. `"profiles"` rotates them by varimax on the document scores and orders them by size. `"factors"` keeps the plain split into consecutive blocks along the principal components, unrotated, in block order. Both sum to `beta`. |
 | `verbose` | `bool` | `False` | Print progress |
-| `pca_sweep_args` | `dict \| None` | `None` | Extra keyword arguments for the PCA-K sweep (e.g. `cluster_topn`, `auck_radius`, `save_tables`, `out_dir`). Ignored when `fixed_k` is set. A key that `fit_regression` sets itself (`Xs`, `X_scale`, `x`, `ys`, `embeddings`, `pca_k_values`, `verbose`) raises `ValueError`. |
+| `pca_sweep_args` | `dict \| None` | `None` | Extra keyword arguments for the PCA-K sweep (e.g. `cluster_topn`, `auck_radius`, `save_tables`, `out_dir`). Ignored when `fixed_k` is set. A key that `fit_regression` sets itself (`Xs`, `s2`, `Vt`, `X_scale`, `x`, `ys`, `embeddings`, `pca_k_values`, `verbose`) raises `ValueError`. |
 
 `fit_ols` is a deprecated alias of `fit_regression` and gives a `FutureWarning`.
 
@@ -445,7 +445,7 @@ result = ssd.fit_pls(
     k_max=5,              # cap for "auto"
     ssd_gradients=1,      # >1 also returns that many rotated parts of beta
     gradients="profiles",
-    n_splits=50,          # split-half iterations
+    n_splits=None,        # split-half iterations; None uses plskit's default
     random_state=2137,
     test=True,            # False skips the confirmatory test; pvalue is NaN
     verbose=False,
@@ -456,13 +456,13 @@ result = ssd.fit_pls(
 |----------|------|---------|-------------|
 | `outcome` | `array-like \| str` | — | Outcome values, a column name of `data`, or a formula with fixed covariates (see below) |
 | `data` | `DataFrame \| dict` | `None` | One row per document |
-| `k` | `int \| "auto"` | `"auto"` | Number of PLS components. `int` fits at exactly that k. `"auto"` calls `plskit.pls1_find_k_optimal` (selector `r2_se`, diagnostic `split_nb`). The p-value is plskit's default split-half test (`test_method="auto"`: `split_exact` or `split_nb`, chosen from X alone; `result.test.name` says which ran) at the fitted `k`; with `k="auto"` it is the k=1 test. |
+| `k` | `int \| "auto"` | `"auto"` | Number of PLS components. `int` fits at exactly that k. `"auto"` calls `plskit.pls1_find_k_optimal` (selector `r2_se`, diagnostic `split_nb`, or `split_exact` with a formula). The p-value is plskit's default split-half test (`test_method="auto"`: `split_exact` or `split_nb`, chosen from X alone; `result.test.name` says which ran) at the fitted `k`; with `k="auto"` it is the k=1 test. |
 | `k_max` | `int` | `5` | Cap for `k="auto"`, clamped to `min(k_max, n-1, D)`. Ignored when `k` is an int. |
 | `ssd_gradients` | `int` | `1` | Number of gradients returned, in `[1, min(n-1, D)]`. At 1 the result is the standard fit alone. See [Several gradients](#several-gradients). |
 | `gradients` | `"profiles" \| "factors" \| "components" \| "components_raw"` | `"profiles"` | How the N parts are made at `ssd_gradients > 1`. `"profiles"` rotates them by varimax on the document scores and orders them by size. `"factors"` keeps the plain split into consecutive blocks along the principal components, unrotated, in block order. `"components"` and `"components_raw"` split `beta` along the fit's k PLS weights instead, so `ssd_gradients` must equal k: part i is `beta` projected on weight i. `"components"` first rotates the weights by varimax against the vocabulary and orders the parts by size. `"components_raw"` keeps the unrotated weights, in PLS order. All four sum to `beta`. |
-| `n_splits` | `int` | `50` | Random splits for the split-half tests. |
+| `n_splits` | `int \| None` | `None` | Random splits for the split-half tests; `None` uses plskit's default. `fit_info.n_splits` is the count the test used. |
 | `random_state` | `int` | `2137` | Random seed. |
-| `test` | `bool` | `True` | Run the confirmatory test. `False` skips it: `pvalue` is NaN, and k selection for `k="auto"` still runs. `result.test(n_splits=..., seed=...)` runs it later; with no arguments it uses 50 splits and no seed. |
+| `test` | `bool` | `True` | Run the confirmatory test. `False` skips it: `pvalue` is NaN, and k selection for `k="auto"` still runs. `result.test(n_splits=..., seed=...)` runs it later; with no arguments it uses plskit's default number of splits and no seed. |
 | `verbose` | `bool` | `False` | Print K-selection chain and confirmatory test progress. |
 
 To re-run the test with different settings, call `result.test(n_splits=200)` — it overwrites `result.stats.pvalue` and `result.test.pvalue` in place.
@@ -485,14 +485,14 @@ Each leaf has `.stats` (`score_corr`: correlation of its scores with the outcome
 
 #### Covariates
 
-With a formula, `fit_pls` controls for fixed covariates: the outcome and every column of the document vectors are regressed on the formula by OLS, and PLS runs on the residuals.
+With a formula, `fit_pls` controls for fixed covariates. They go to plskit as `covariates`: plskit standardizes the outcome and the document vectors, takes the covariates out of both, and runs PLS on what is left.
 
 ```python
 result = ssd.fit_pls("rating ~ age + gender", data=df)
 result.summary()         # the text's test and partial R²
 ```
 
-When the test is split_exact, it permutes the residualized outcome against the residualized document vectors (Kennedy, 1995). The test can run slightly liberal when the covariates use many degrees of freedom relative to the number of documents, e.g. a factor with many levels. Random effects such as `(1 | ID)` and an `ssd()` term raise `ValueError`; use `fit_regression` for them. With a formula, `r2` is the R² of the residualized outcome, `docs.residual` has the covariates taken out, and `predict()` is not available.
+The tests permute under the covariates (Freedman–Lane), so they hold their size when the covariates use many degrees of freedom, e.g. a factor with many levels. With a formula the test is `split_exact`, and so is the diagnostic chain that picks `k`. `beta` is in SD units of the outcome itself. Random effects such as `(1 | ID)` and an `ssd()` term raise `ValueError`; use `fit_regression` for them. With a formula, `r2` is the R² of the outcome with the covariates taken out, `docs.residual` has the covariates taken out, and `predict()` is not available.
 
 `fit_pls` does not report the covariates' own coefficients. Their standard errors and p-values would have to hold the text fixed through its score on `beta`, and beta was fitted to the same outcome, so they come out too small when the number of embedding dimensions is close to the number of documents or larger. Use `fit_regression` for covariate effects.
 
@@ -509,7 +509,7 @@ result = ssd.fit_multipls(
     ssd_gradients=None,   # number of dimensions; None means q
     rotate=None,          # None, "words" or "outcomes"
     outcome_groups=None,  # dict of group name -> outcome names; needs rotate="outcomes"
-    n_splits=50,
+    n_splits=None,
     n_perm=1000,
     random_state=2137,
     verbose=False,
@@ -530,7 +530,7 @@ result["dim-1"].stats           # cov_share, score_corr
 | `ssd_gradients` | `int \| None` | `None` | Number of dimensions, in `[1, min(q, n-1, D)]`. `None` means `q`, or with `outcome_groups` the number of rotation target rows. At `q` every component is kept, so `cov_explained` is 1 by construction. |
 | `rotate` | `None \| "words" \| "outcomes"` | `None` | `None` keeps the SVD dimensions. `"words"` runs varimax against the projection of the leading vocabulary rows onto the word-space directions. `"outcomes"` runs varimax against the outcome loadings (or the group rows below). At `ssd_gradients = q` without groups, it rotates each dimension onto one outcome: each loads 1 on its own outcome and 0 on the others. |
 | `outcome_groups` | `dict[str, list[str]] \| None` | `None` | Only with `rotate="outcomes"`. Each group becomes one rotation target row. Outcomes in no group keep their own row. `ssd_gradients` cannot exceed the number of target rows. |
-| `n_splits`, `n_perm` | `int` | `50`, `1000` | Splits and permutations for the LV1 test. |
+| `n_splits`, `n_perm` | `int \| None`, `int` | `None`, `1000` | Splits and permutations for the LV1 test; `n_splits=None` uses plskit's default. |
 | `random_state`, `verbose` | — | `2137`, `False` | Seed and progress output. |
 
 A group's rotation target row and its `.outcomes` group loading are plain means of the group's outcome loadings. Outcomes scored in opposite directions cancel within a group.
@@ -818,8 +818,8 @@ from ssdiff.results.multi_pls_result import MultiPLSResult
 - `SSD(texts, *, embeddings=None, lexicon=None, window=3, sif_a=1e-3, use_full_doc=None)` — `texts`: strings (wordpack) or token lists; `embeddings=None` loads the default wordpack
 - `.with_lexicon(lexicon, *, window=3, sif_a=1e-3, use_full_doc=False)` -> `SSD` — same tokens, another lexicon
 - `.docs` — tokens per document; `.name`, `.tokenizer`, `.lexicon`, `.window`, `.sif_a`, `.use_full_doc`, `.n_kept`, `len(ssd)`
-- `.fit_pls(outcome, *, data=None, k="auto", k_max=5, ssd_gradients=1, gradients="profiles", n_splits=50, random_state=2137, test=True, verbose=False)` -> `PLSResult`
-- `.fit_multipls(outcome, *, data=None, ssd_gradients=None, rotate=None, outcome_groups=None, n_splits=50, n_perm=1000, random_state=2137, verbose=False)` -> `MultiPLSResult`
+- `.fit_pls(outcome, *, data=None, k="auto", k_max=5, ssd_gradients=1, gradients="profiles", n_splits=None, random_state=2137, test=True, verbose=False)` -> `PLSResult`
+- `.fit_multipls(outcome, *, data=None, ssd_gradients=None, rotate=None, outcome_groups=None, n_splits=None, n_perm=1000, random_state=2137, verbose=False)` -> `MultiPLSResult`
 - `.fit_regression(outcome, *, data=None, family="gaussian", link=None, fixed_k=None, k_min=2, k_max=120, k_step=2, ssd_gradients=1, gradients="profiles", verbose=False, pca_sweep_args=None)` -> `PCAOLSResult` (`RegressionResult` when the text has several terms)
 - `.fit_groups(outcome, *, data=None, median_split=False, n_perm=5000, correction="holm", random_state=2137, verbose=False)` -> `GroupResult`
 - `.suggest_lexicon(outcome=None, *, data=None, seeds=None, top_k=30, min_docs=5, n_bins=4, corr_cap=0.30, var_type="continuous")` -> `LexiconResult` — data-driven seed word selection; with `seeds`, the tokens closest to the seeds
@@ -828,7 +828,7 @@ from ssdiff.results.multi_pls_result import MultiPLSResult
 
 ### Module functions
 
-- `fit_regression(formula, data, *, family="gaussian", link=None, fixed_k=None, k_min=2, k_max=120, k_step=2, verbose=False, pca_sweep_args=None, **texts)` -> `RegressionResult` (`PCAOLSResult` for one text with one term) — texts in one formula: `fit_regression("y ~ ssd(a) + ssd(b)", df, a=ssd_a)`; `ssd(b)` with no keyword is built from the column `b`
+- `fit_regression(formula, data, *, family="gaussian", link=None, fixed_k=None, k_min=2, k_max=120, k_step=2, ssd_gradients=1, gradients="profiles", verbose=False, pca_sweep_args=None, **texts)` -> `RegressionResult` (`PCAOLSResult` for one text with one term) — texts in one formula: `fit_regression("y ~ ssd(a) + ssd(b)", df, a=ssd_a)`; `ssd(b)` with no keyword is built from the column `b`
 - `contrast(g1, g2, embeddings, *, labels=("g1", "g2"))` -> `ContrastResult`
 
 ### `PLSResult` / `PCAOLSResult`

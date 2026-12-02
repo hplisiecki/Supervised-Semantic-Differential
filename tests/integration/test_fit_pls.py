@@ -100,3 +100,5 @@ def test_pls_test_rerun_rejects_method_name(ssd_instance, pack_df):
         res.test("raw_perm", n_splits=10)
     with pytest.raises(TypeError, match="auto"):
         res.test("score")
+    with pytest.raises(TypeError, match="verbose"):
+        res.test(verbose=True)

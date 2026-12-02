@@ -13,10 +13,22 @@ from ssdiff.utils.math import (
     kmeans,
     l2_normalize_rows_inplace,
     pairwise_euclidean,
+    pca_basis,
     standardize,
     t_sf,
     unit_vector,
 )
+
+
+def test_pca_basis_matches_svd_with_largest_loading_positive():
+    rng = np.random.default_rng(7)
+    Xc = standardize(rng.normal(size=(60, 4)) @ rng.normal(size=(4, 12)) + rng.normal(size=(60, 12)))[0]
+    s2, Vt = pca_basis(Xc)
+    _, S, Vt_svd = np.linalg.svd(Xc, full_matrices=False)
+    np.testing.assert_allclose(s2, S**2, rtol=1e-10)
+    # Same axes as the SVD up to sign; the sign rule makes each row's largest |loading| positive.
+    np.testing.assert_allclose(np.abs(Vt @ Vt_svd.T), np.eye(12), atol=1e-8)
+    assert np.all(Vt[np.arange(12), np.abs(Vt).argmax(axis=1)] > 0)
 
 # ---------------------------------------------------------------------------
 # standardize

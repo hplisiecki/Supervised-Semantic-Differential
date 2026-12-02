@@ -219,6 +219,8 @@ def test_test_rerun_updates_pvalue(planted):
     assert res.test.name == "split_exact"
     assert res.test.n_perm == 49
     assert res.stats.pvalue == res.test.pvalue
+    with pytest.raises(TypeError, match="verbose"):
+        res.test(verbose=True)
 
 
 def test_words_rotation_on_a_partial_wordpack(wordpack_path, monkeypatch):

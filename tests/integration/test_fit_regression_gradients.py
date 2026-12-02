@@ -120,11 +120,6 @@ def _parts():
                            ys=standardize(rng.normal(size=(30, 1)))[0].ravel(), X_scale=np.ones(4))
 
 
-def test_aliased_coefficient_names_the_component():
-    with pytest.raises(ValueError, match="component 2"):
-        _regression_gradients(_parts(), np.array([1.0, np.nan, 1.0]), 2, "profiles")
-
-
 def test_zero_block_is_a_plskit_error():
     with pytest.raises(plskit.PlsKitError) as err:
         _regression_gradients(_parts(), np.array([1.0, 0.0, 0.0]), 3, "profiles")
@@ -139,7 +134,7 @@ def test_component_beyond_the_rank_is_a_plskit_error():
                         ys=standardize(rng.normal(size=(30, 1)))[0].ravel(), X_scale=np.ones(4))
     with pytest.raises(plskit.PlsKitError) as err:
         _regression_gradients(p, np.ones(4), 4, "profiles")
-    assert err.value.code == "invalid_input"
+    assert err.value.code == "invalid_argument"
 
 
 @pytest.mark.parametrize("outcome, kwargs", [

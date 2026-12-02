@@ -61,8 +61,18 @@ def test_aliased_text_coefficient_raises(pack_emb, pack_df, pack_lexicon):
     # 40 documents, 5 distinct: K = 6 is above the rank of the vectors.
     ssd = SSD(list(pack_df["text"][:5]) * 8, embeddings=pack_emb, lexicon=pack_lexicon)
     y = np.random.default_rng(0).standard_normal(40)
-    with pytest.raises(ValueError, match=r"coefficients of 'ssd\(\)' cannot all be estimated \(aliased\)"):
+    with pytest.raises(ValueError, match=r"coefficients of 'ssd\(\)' cannot all be estimated \(aliased\): component \d+ has no estimate"):
         ssd.fit_regression(y, fixed_k=6)
+
+
+def test_sweep_skips_k_past_the_rank(pack_emb, pack_df, pack_lexicon):
+    # 5 distinct documents, centred: rank 4. Every K above it is skipped and never chosen.
+    ssd = SSD(list(pack_df["text"][:5]) * 8, embeddings=pack_emb, lexicon=pack_lexicon)
+    y = np.random.default_rng(0).standard_normal(40)
+    res = ssd.fit_regression(y, k_min=2, k_max=10, k_step=1)
+    rows = res.sweep_result.df_joined
+    assert [r["PCA_K"] for r in rows if np.isfinite(r["var_explained"])] == [2, 3, 4]
+    assert res.pca_k <= 4
 
 
 def test_sweep_k_used(tiny_kv, large_docs, large_y, lexicon):
@@ -194,31 +204,30 @@ def test_predict_refused_after_formula(tiny_kv, large_docs, lexicon, frame, fit)
 
 # --- fit_pls with a formula ------------------------------------------------
 
-def test_pls_formula_matches_residualized_pls(tiny_kv, large_docs, lexicon, frame):
-    """PLS1 and its test on y and X with age and arousal regressed out."""
+def test_pls_formula_hands_covariates_to_plskit(tiny_kv, large_docs, lexicon, frame):
+    """PLS1 and its test get the formula's design, without the intercept, as plskit covariates."""
     import plskit
 
     ssd = _ssd(tiny_kv, large_docs, lexicon)
     res = ssd.fit_pls("rating ~ age + arousal", data=frame, k=1, n_splits=20)
 
-    z = np.column_stack([np.ones(ssd.n_kept), frame["age"], frame["arousal"]])
-    resid = lambda a: a - z @ np.linalg.lstsq(z, a, rcond=None)[0]  # noqa: E731
-    x_res, y_res = resid(ssd._vectors()[0]), resid(frame["rating"].to_numpy())
-    Xs, _, X_scale = standardize(x_res)
-    ys = standardize(y_res.reshape(-1, 1))[0].ravel()
-    m = plskit.pls1_fit(Xs, ys, k=1, pre_standardized=True, seed=2137)
+    x = ssd._vectors()[0]
+    z = np.column_stack([frame["age"], frame["arousal"]])
+    Xs, _, X_scale = standardize(x)
+    ys = standardize(frame["rating"].to_numpy().reshape(-1, 1))[0].ravel()
+    m = plskit.pls1_fit(Xs, ys, k=1, pre_standardized=True, seed=2137, covariates=z)
     beta = m.coef / X_scale
-    if np.corrcoef(ys, x_res @ beta)[0, 1] < 0:
+    if np.corrcoef(ys, x @ beta)[0, 1] < 0:
         beta = -beta
     p = plskit.pls1_confirmatory_test(
         Xs, ys, 1, test_method="auto", args={"n_splits": 20},
-        pre_standardized=True, seed=2137,
+        pre_standardized=True, seed=2137, covariates=z,
     ).pvalue
 
     np.testing.assert_allclose(res.beta, beta, rtol=1e-6, atol=1e-10)
     assert res.stats.pvalue == pytest.approx(p)
     assert res.fit_info.formula == "rating ~ age + arousal"
-    # A rerun tests the residualized data too, not the raw y and X.
+    # A rerun at the fit's seed tests with the same covariates and gives the same p-value.
     assert res.test(n_splits=20, seed=2137).pvalue == pytest.approx(p)
 
 

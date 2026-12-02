@@ -14,6 +14,7 @@ For N=1 it delegates directly to the single child view's ``.save()``.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -31,6 +32,18 @@ from ssdiff.results.core import (
     _validate_cols,
     _warn,
 )
+
+
+def _safe_name(key_str: str) -> str:
+    """File and sheet name for a key: every character other than a letter, digit, ``_``, ``.``,
+    ``(``, ``)`` or ``-`` becomes ``_``.
+
+    The same on every system, so ``group[T.b]:ssd(diary)`` saves as
+    ``group_T.b__ssd(diary)`` on Linux too, and the files open on Windows.
+    Letters include non-ASCII ones, so ``mężczyźni`` stays as it is.
+    """
+    return re.sub(r"[^\w.()-]", "_", key_str)
+
 
 # ---------------------------------------------------------------------------
 # Multi-sheet xlsx helper
@@ -133,6 +146,17 @@ def _paired_save(
         child.save(str(path), cols=cols, k=k)  # type: ignore[union-attr]
         return
 
+    if ext in ("csv", "xlsx"):
+        # Two keys with the same safe name would overwrite each other's file or sheet.
+        seen: dict = {}
+        for key in views:
+            other = seen.setdefault(_safe_name(key_to_str(key)), key)
+            if other != key:
+                raise ValueError(
+                    f"Keys {other!r} and {key!r} get the same file or sheet name "
+                    f"{_safe_name(key_to_str(key))!r}; save to .json instead."
+                )
+
     # N≥2 dispatch by extension
     if ext == "csv":
         _warn(
@@ -143,7 +167,7 @@ def _paired_save(
         subfolder = path.parent / view_name
         subfolder.mkdir(parents=True, exist_ok=True)
         for pair_key, child in views.items():
-            filename = key_to_str(pair_key) + ".csv"
+            filename = _safe_name(key_to_str(pair_key)) + ".csv"
             child_view = child._resized(k) if k is not None else child  # type: ignore[union-attr]
             keep, warning = _validate_cols(cols, child_view)
             if warning:
@@ -156,7 +180,7 @@ def _paired_save(
     elif ext == "xlsx":
         sheets: dict[str, tuple[list[dict], Sequence[str]]] = {}
         for pair_key, child in views.items():
-            sheet_name = key_to_str(pair_key)
+            sheet_name = _safe_name(key_to_str(pair_key))
             child_view = child._resized(k) if k is not None else child  # type: ignore[union-attr]
             keep, warning = _validate_cols(cols, child_view)
             if warning:

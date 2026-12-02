@@ -4,9 +4,10 @@ Outputs, written next to this script:
   - measuring_hate_speech.csv.gz : one row per comment (text, mean score, six 0/1 target flags)
   - glove_10k.bin                : the 10,000 most frequent comment lemmas found in GloVe 42B 300d
 
-Inputs (outside this repository):
-  - Corpuses/measuring_hate_speech.parquet
-  - Models/glove.42B.300d.txt
+Inputs (download first; sources and licences in README.md):
+  - the Measuring Hate Speech parquet, huggingface.co/datasets/ucberkeley-dlab/measuring-hate-speech
+  - glove.42B.300d.txt, nlp.stanford.edu/projects/glove/
+Set PARQUET and GLOVE below to where they are.
 
 Run once; the outputs are committed. No randomness: reruns give the same files.
 
@@ -23,9 +24,8 @@ import spacy
 from ssdiff import Embeddings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SSD_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-PARQUET = os.path.join(SSD_ROOT, "Corpuses", "measuring_hate_speech.parquet")
-GLOVE = os.path.join(SSD_ROOT, "Models", "glove.42B.300d.txt")
+PARQUET = "measuring_hate_speech.parquet"
+GLOVE = "glove.42B.300d.txt"
 
 TARGETS = {
     "women": "target_gender_women",

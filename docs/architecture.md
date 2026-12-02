@@ -72,7 +72,7 @@ ssdiff/
 │   ├── format.py             — APA-style numeric formatting primitives (fmt_p, fmt_r, fmt_table, …)
 │   └── display.py            — set_repr_hints, DEFAULT_COLS registry, DEFAULT_MAX_ROWS
 ├── utils/
-│   ├── math.py         — standardize, pca_fit_transform, KMeans, f_sf / t_sf / chi2_sf (pure numpy)
+│   ├── math.py         — standardize, pca_basis, pca_fit_transform, KMeans, f_sf / t_sf / chi2_sf (pure numpy)
 │   ├── text.py         — wordpack tokenization, PreprocessedDoc dataclass
 │   ├── vectors.py      — SIF-weighted doc-vector construction
 │   ├── neighbors.py    — filtered nearest-neighbor lookup + cluster_top_neighbors
@@ -116,11 +116,13 @@ No fitting runs at construction. The text knows no outcome. A fit resolves its o
 ```
 X (n_kept × D), outcome y (n_kept)
         │
-        ├─ formula → residualize y and each column of X on its fixed effects
-        │    (one glmm OLS fit per column); everything below runs on the residuals
-        ├─ standardize X  (columns, ddof=0)
+        ├─ standardize X and y  (columns, ddof=0)
+        ├─ formula → Z = its fixed-effects design without the intercept
+        │    (glmm.model_matrix), passed as covariates= to every plskit call;
+        │    plskit takes the residual of Xs and ys on [1, Z]
         ├─ k="auto" → K-selection (plskit.pls1_find_k_optimal):
         │    selector "r2_se" picks K*, with a split_nb diagnostic chain
+        │    (split_exact with a formula)
         ├─ NIPALS PLS1 (plskit.pls1_fit):
         │    for each component:
         │      w = X'y / ‖X'y‖
@@ -321,7 +323,7 @@ Wraps `self._leaves : dict[Hashable, _SingleResult]` and exposes **aggregate shi
 | `container.beta` / `.gradient` / `.beta_norm` / `.alignment_scores` | plain `dict[key, …]` |
 | `container.words` / `.clusters` / `.snippets` | `_ShimView` (dict of per-leaf views) |
 
-`_ShimView` is not a tabular view — it's a dict wrapper that supports `shim[key] → leaf view`, a preview repr ("10 pair(s), top 5 per side: …"), and a fan-out `save('words.csv')` that writes one file per key via the shared `_paired_save` helper in `paired_view.py`. Iteration over flat rows is intentionally not supported — each key's leaf view is self-contained, and mixing them would need a `contrast` column that subclasses annotate independently.
+`_ShimView` is not a tabular view — it's a dict wrapper that supports `shim[key] → leaf view`, a preview repr ("10 pair(s), top 5 per side: …"), and a fan-out `save('words.csv')` that writes one file per key via the shared `_paired_save` helper in `paired_view.py`. File and sheet names keep letters, digits, `_`, `.`, `(`, `)` and `-`; every other character becomes `_`, on every system. Iteration over flat rows is intentionally not supported — each key's leaf view is self-contained, and mixing them would need a `contrast` column that subclasses annotate independently.
 
 **Two small hooks** let subclasses customize key rendering without touching the base:
 
@@ -445,9 +447,9 @@ With several texts there is one more comparison for each text: the full formula 
 
 ### `fit_pls()` — plskit `test_method="auto"`
 
-`plskit.pls1_confirmatory_test` with its default `test_method="auto"`: repeated train/test splits, calibrated against a permutation null (`split_exact`) or by an asymptotic correction (`split_nb`). plskit picks the method from X alone and reports it in `result.test_method`, which becomes `result.test.name`. It runs at the fitted `k` (at k=1 when `k="auto"`). The diagnostic chain that picks `k` always uses `split_nb`.
+`plskit.pls1_confirmatory_test` with its default `test_method="auto"`: repeated train/test splits, calibrated against a permutation null (`split_exact`) or by an asymptotic correction (`split_nb`). plskit picks the method from X alone and reports it in `result.test_method`, which becomes `result.test.name`. It runs at the fitted `k` (at k=1 when `k="auto"`). The diagnostic chain that picks `k` uses `split_nb`, or `split_exact` with a formula, since `split_nb` takes no covariates.
 
-With a formula the test sees the residualized y and X, so `split_exact` permutes residuals against residuals (Kennedy, 1995). The residualized arrays are kept in the result's raw diagnostics (`x_resid`, `y_resid`) so a rerun tests the same data.
+With a formula the test gets the covariate matrix as `covariates=` and permutes under it (Freedman–Lane). The matrix is kept in the result's raw diagnostics (`covariates`) so a rerun tests the same model.
 
 `result.test(n_splits=..., seed=...)` reruns it; `PLSTestView` always runs `"auto"` and raises `TypeError` for any name other than `"auto"` or the stored method. `result.stats.pvalue` is propagated by the `_on_rerun` hook.
 
@@ -468,7 +470,8 @@ Observed omnibus statistic: mean pairwise cosine distance between group centroid
 `ssdiff` avoids scipy/scikit-learn at runtime. Primitives implemented from scratch:
 
 - `standardize(X)` — z-score with `ddof=0` (matches sklearn's `StandardScaler`).
-- `pca_fit_transform(X, n_components)` — SVD-based PCA returning components + explained variance.
+- `pca_basis(Xc)` — principal axes and squared singular values from the eigendecomposition of `Xc'Xc`, each axis signed so its largest loading is positive.
+- `pca_fit_transform(X, n_components)` — PCA on `pca_basis`, returning scores, components and explained variance ratio.
 - `kmeans(X, k)` — used for cluster_top_neighbors.
 - `f_sf / t_sf / chi2_sf` — survival functions for analytic tests.
 

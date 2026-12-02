@@ -54,8 +54,11 @@ def test_leaves_sum_to_beta(three):
     assert_leaves_sum_to_beta(three)
 
 
-def test_leaves_sum_to_beta_with_formula(ssd, data):
-    assert_leaves_sum_to_beta(ssd.fit_pls("y ~ age", data=data, **FIT, ssd_gradients=3))
+@pytest.mark.parametrize("gradients", ["profiles", "factors"])
+def test_leaves_sum_to_beta_with_formula(ssd, data, gradients):
+    assert_leaves_sum_to_beta(
+        ssd.fit_pls("y ~ age", data=data, **FIT, ssd_gradients=3, gradients=gradients)
+    )
 
 
 def test_leaves_sum_to_beta_with_auto_k(ssd, data):
@@ -162,11 +165,17 @@ def test_with_formula(ssd, data):
     (dict(ssd_gradients=0), r"\[1, 10\]"),
     (dict(ssd_gradients=3, gradients="rotated"), "'components_raw'"),
     (dict(ssd_gradients=3, gradients="components"), "equal to the fit's k=2"),
-    (dict(gradients="components_raw"), "equal to the fit's k=2"),
+    (dict(ssd_gradients=3, gradients="components_raw"), "equal to the fit's k=2"),
 ])
 def test_guards(ssd, data, kwargs, match):
     with pytest.raises(ValueError, match=match):
         ssd.fit_pls(data["y"], **FIT, **kwargs)
+
+
+def test_one_gradient_ignores_components_mode(ssd, data, one):
+    res = ssd.fit_pls(data["y"], **FIT, gradients="components")
+    assert res.keys() == []
+    np.testing.assert_array_equal(res.beta, one.beta)
 
 
 def test_pickle_round_trip_relinks_leaves(three):

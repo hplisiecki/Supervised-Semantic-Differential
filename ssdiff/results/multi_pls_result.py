@@ -290,7 +290,7 @@ class MultiPLSTestView(TestView):
     _columns = ("name", "pvalue", "statistic", "n_splits", "n_perm", "random_state")
     _default_name = "auto"
 
-    _DEFAULTS = dict(n_splits=50, n_perm=1000, seed=None, verbose=False)
+    _DEFAULTS = dict(n_splits=None, n_perm=1000, seed=None)
 
     def _run(self, name, params):
         import plskit
@@ -302,17 +302,22 @@ class MultiPLSTestView(TestView):
                 f"(got {name!r}). Pass kwargs only: "
                 f".test(n_splits=..., n_perm=..., seed=...)."
             )
+        unknown = set(params) - set(self._DEFAULTS)
+        if unknown:
+            raise TypeError(
+                f"{type(self).__name__} got unexpected kwargs {sorted(unknown)!r}; "
+                f"accepted: {tuple(self._DEFAULTS)!r}"
+            )
         merged = {**self._DEFAULTS, **params}
         parent = self._parent
         r = plskit.pls3_confirmatory_test(
             parent._x, parent._y_raw, 1,
             test_method="auto",
             args={"n_perm": int(merged["n_perm"]),
-                  "n_splits": int(merged["n_splits"])},
+                  **({} if merged["n_splits"] is None else {"n_splits": int(merged["n_splits"])})},
             pre_standardized_X=False,
             pre_standardized_Y=False,
             seed=merged["seed"],
-            verbose=merged["verbose"],
         )
         info = {
             "pvalue": float(r.pvalue),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 import ssdiff
@@ -102,6 +104,16 @@ def test_container_word_views_are_keyed_by_term(two, pack_df, tmp_path):
     assert "none" not in repr(res.words)
     res.snippets.save(tmp_path / "snippets.json")
     assert (tmp_path / "snippets.json").exists()
+    # The zoom hint runs: views are keyed by term, the container by text name.
+    hint = re.search(r"Zoom:\s+(\S+)\.words", repr(res.words)).group(1)
+    assert eval(hint, {"result": res}).words is res.words[terms[0]]
+    for key in terms:
+        assert eval(res._zoom_path(key), {"result": res}).words is res.words[key]
+    # Term labels hold ":", which file names cannot; the csv files get "_".
+    with pytest.warns(UserWarning, match="fans out"):
+        res.words.save(tmp_path / "words.csv")
+    assert sorted(p.name for p in (tmp_path / "words").iterdir()) == [
+        "grouplow_ssd(diary).csv", "groupmid_ssd(diary).csv", "ssd(diary).csv", "ssd(essay).csv"]
 
 
 def test_two_texts_in_one_term_raises(two, pack_df):

@@ -161,7 +161,7 @@ Same columns + same defaults as `WordsView`. Row cap default = 20 (per side). Us
 | `doc_id` | ✓ | position of the document in the text given to `SSD` |
 | `y_true` | ✓ | |
 | `y_hat` | ✓ | the text's score on the y scale; for a non-Gaussian `fit_regression`, the model's fitted mean on the response scale |
-| `residual` | ✓ | `y_true` minus `model`'s fitted value (`fit_regression`), or the PLS fit's residual on the residualized y (`fit_pls` with a formula), so the covariates are taken out of it while `y_hat` is the text's part only; otherwise `y_true − y_hat` |
+| `residual` | ✓ | `y_true` minus `model`'s fitted value (`fit_regression`), or the PLS fit's residual on y with the covariates taken out (`fit_pls` with a formula), so the covariates are taken out of it while `y_hat` is the text's part only; otherwise `y_true − y_hat` |
 | `alignment_score` | ✓ | cosine along β — complementary to `y_hat` |
 
 Default = full. Nothing to prune.

@@ -15,7 +15,7 @@ from ssdiff.ssd import SSD
 from ssdiff.utils.diagnostics import _get_hook, progress_hook
 
 # ---------------------------------------------------------------------------
-# 9. A categorical outcome raises ValueError
+# A categorical outcome raises ValueError
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("method", ["fit_pls", "fit_regression"])
@@ -26,7 +26,7 @@ def test_categorical_y_raises(tiny_kv, sample_docs, sample_groups, lexicon, meth
 
 
 # ---------------------------------------------------------------------------
-# 10. fit_pls on y with only 1 unique value
+# fit_pls on y with only 1 unique value
 # ---------------------------------------------------------------------------
 
 def test_fit_pls_constant_y_rejected(tiny_kv, sample_docs, lexicon):
@@ -38,7 +38,7 @@ def test_fit_pls_constant_y_rejected(tiny_kv, sample_docs, lexicon):
 
 
 # ---------------------------------------------------------------------------
-# 11. use_full_doc=True produces different vectors from use_full_doc=False
+# use_full_doc=True produces different vectors from use_full_doc=False
 # ---------------------------------------------------------------------------
 
 def test_use_full_doc_differs(tiny_kv, sample_docs, lexicon):
@@ -49,7 +49,7 @@ def test_use_full_doc_differs(tiny_kv, sample_docs, lexicon):
 
 
 # ---------------------------------------------------------------------------
-# 12. progress_hook: thread-local isolation
+# progress_hook: thread-local isolation
 # ---------------------------------------------------------------------------
 
 def test_progress_hook_thread_local_isolation():
@@ -94,7 +94,7 @@ def test_progress_hook_thread_local_isolation():
 
 
 # ---------------------------------------------------------------------------
-# 13. progress_hook restores on exception
+# progress_hook restores on exception
 # ---------------------------------------------------------------------------
 
 def test_progress_hook_restores_on_exception():

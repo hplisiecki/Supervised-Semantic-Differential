@@ -2,6 +2,11 @@
 
 ## 4.1.0
 
+- Needs `plskit>=0.11.0,<0.12.0` and `glmm>=0.9.4,<0.10.0`.
+- p-values of `fit_pls` and `fit_multipls`, and the `k` that `k="auto"` picks, change at the same seed: plskit 0.11 draws its random numbers with a new generator. Fits at a fixed `k` without a formula do not change.
+- Between n = 250 and 1000 the `k=1` test of `fit_pls` runs `split_exact` instead of `split_nb`.
+- `.test()` on `PLSResult` and `MultiPLSResult` no longer has a `verbose` option; plskit 0.11 removed it. An unknown keyword now raises `TypeError` instead of being ignored. `fit_pls(verbose=True)` and `fit_multipls(verbose=True)` still print ssdiff's own progress lines.
+- The tags `default`, `en` and `en-dolma` load `en-glove2024-dolma-2` (1,108,341 words), and `en-wiki` loads `en-glove2024-wikigiga-2` (1,154,380 words). Their neighbour lists drop punctuation, digits and markup tokens. The `-1` packs stay downloadable by full name.
 - `fit_pls(ssd_gradients=N)` and `fit_regression(ssd_gradients=N)` return leaves that sum to `beta`: `sum(res[k].beta for k in res.keys())` equals `res.beta`. Both build them with `plskit.profiles`.
 - `ssdiff.fit_regression(formula, data, **texts)` takes `ssd_gradients` and `gradients`, as `SSD.fit_regression` does.
 - New `gradients="profiles" | "factors"` on `fit_pls` and `fit_regression`. `"profiles"`, the default, rotates the parts by varimax on the document scores, recorded as `"docs"` in `fit_info.rotate` and `pls_info.rotate`. `"factors"` keeps the unrotated blocks, with `rotate` `None`.
@@ -11,9 +16,13 @@
 - A block of components with no weight now raises `plskit.PlsKitError`, which is not a `ValueError`. On `fit_regression`, so can a K above the rank of the document vectors, or a component whose singular value is close to zero.
 - `fit_pls` loses `rotate`. Passing it raises `TypeError`.
 - `pls_info.order` and `pls_info.signs` are `None` for `fit_pls` and `fit_regression`. `fit_multipls` keeps both.
+- Multi-key saves (`.words.save("out.csv")` and `.xlsx` on `GroupResult`, `MultiPLSResult` and `RegressionResult`) name each file or sheet after its key with every character other than a letter, digit, `_`, `.`, `(`, `)` or `-` turned into `_`, on every system. `group[T.b]:ssd(diary)` becomes `group_T.b__ssd(diary).csv`, and a group named `a b` saves as `a_b_…`. Two keys that get the same name raise `ValueError`. JSON keys keep the full label.
+- The PCA-K sweep of `fit_regression` skips a K above the rank of the document vectors (its last variance at or below 1e-10 of the largest): its row in the sweep table is NaN, and it is never chosen as the best K. Before, such a K got a huge beta of arbitrary sign and could win.
+- The zoom hint printed by a multi-text `RegressionResult` view (`res.words`) names the text first, `result['diary']['group:ssd(diary)'].words`, so it runs.
 - `fit_regression` raises `ValueError` when a text term's coefficients cannot all be estimated (aliased), for example a factor level with fewer documents than components. Before, the NaN filled that term's `beta`.
 - Snippets come out in the same order with `n_jobs` above 1 as in a serial run, so documents tied in cosine no longer change places between runs.
-- Needs `plskit>=0.8.0,<0.9.0`.
+- `fit_pls` with a formula passes the covariates to plskit (`covariates=`) instead of regressing them out of y and the document vectors first. Its tests permute under the covariates (Freedman–Lane) and hold their size with many covariates, where the earlier residualize-first test (Kennedy) ran liberal. `beta` of a formula fit is now in SD units of y itself, not of y's residual, and the `k` diagnostic chain runs `split_exact`.
+- `n_splits` of `fit_pls`, `fit_multipls` and `.test()` defaults to `None`, which uses plskit's default (32 in plskit 0.11). `fit_info.n_splits` and the test info hold the count the test used; a fit without a test holds `None`.
 
 ## 4.0.1
 

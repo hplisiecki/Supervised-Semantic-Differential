@@ -43,7 +43,7 @@ def _abtt_reference(vectors, m):
 
 
 # ---------------------------------------------------------------------------
-# 1. Constructor validation
+# Constructor validation
 # ---------------------------------------------------------------------------
 
 class TestConstructor:
@@ -68,7 +68,7 @@ class TestConstructor:
 
 
 # ---------------------------------------------------------------------------
-# 2. Basic lookup (__contains__, __len__, __getitem__)
+# Basic lookup (__contains__, __len__, __getitem__)
 # ---------------------------------------------------------------------------
 
 class TestLookup:
@@ -89,7 +89,7 @@ class TestLookup:
 
 
 # ---------------------------------------------------------------------------
-# 3. normalize(l2=True) — idempotent, every row norm == 1
+# normalize(l2=True) — idempotent, every row norm == 1
 # ---------------------------------------------------------------------------
 
 class TestNormalizeL2:
@@ -110,7 +110,7 @@ class TestNormalizeL2:
 
 
 # ---------------------------------------------------------------------------
-# 4. normalize(abtt=N) — changes vectors; repeat same value warns; irreversible
+# normalize(abtt=N) — changes vectors; repeat same value warns; irreversible
 # ---------------------------------------------------------------------------
 
 class TestNormalizeABTT:
@@ -131,7 +131,7 @@ class TestNormalizeABTT:
 
 
 # ---------------------------------------------------------------------------
-# 5. Round-trips through .bin, .txt, .vec
+# Round-trips through .bin, .txt, .vec
 # ---------------------------------------------------------------------------
 
 class TestRoundTrips:
@@ -181,7 +181,7 @@ class TestRoundTrips:
 
 
 # ---------------------------------------------------------------------------
-# 6. Compressed variants (.txt.gz)
+# Compressed variants (.txt.gz)
 # ---------------------------------------------------------------------------
 
 class TestCompressedFormats:
@@ -219,7 +219,7 @@ class TestCompressedFormats:
 
 
 # ---------------------------------------------------------------------------
-# 7. similar_by_vector — "kraj" vector finds itself at rank 0 with cosine ≈ 1
+# similar_by_vector — "kraj" vector finds itself at rank 0 with cosine ≈ 1
 # ---------------------------------------------------------------------------
 
 class TestSimilarByVector:
@@ -259,7 +259,7 @@ class TestSimilarByVector:
 
 
 # ---------------------------------------------------------------------------
-# 9. save(filename=None) without source path raises ValueError
+# save(filename=None) without source path raises ValueError
 # ---------------------------------------------------------------------------
 
 class TestSaveNoSourcePath:
@@ -271,7 +271,7 @@ class TestSaveNoSourcePath:
 
 
 # ---------------------------------------------------------------------------
-# 10. load nonexistent path raises FileNotFoundError
+# load nonexistent path raises FileNotFoundError
 # ---------------------------------------------------------------------------
 
 class TestLoadErrors:
@@ -287,7 +287,7 @@ class TestLoadErrors:
 
 
 # ---------------------------------------------------------------------------
-# 11. load auto-detects unit rows → l2_normalized flag
+# load auto-detects unit rows → l2_normalized flag
 # ---------------------------------------------------------------------------
 
 def test_load_autodetects_unit_rows(tmp_path):
@@ -362,7 +362,7 @@ def test_similar_by_vector_raises_on_unnormed():
 
 
 # ---------------------------------------------------------------------------
-# 12. Legacy numpy.core -> numpy._core remap (numpy 2.0 / frozen apps)
+# Legacy numpy.core -> numpy._core remap (numpy 2.0 / frozen apps)
 # ---------------------------------------------------------------------------
 
 class TestLegacyNumpyCoreRemap:

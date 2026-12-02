@@ -27,6 +27,7 @@ from ssdiff.backends._sweep_math import (
     zscore_ignore_nan,
 )
 from ssdiff.backends.pca_sweep import pca_sweep
+from ssdiff.utils.math import pca_basis
 from tests.conftest import VOCAB_50, make_kv
 
 # ---------------------------------------------------------------------------
@@ -217,8 +218,9 @@ def test_pca_sweep_prefers_the_embedding_filter():
         emb.neighbor_filter = neighbor_filter
         rng = np.random.default_rng(0)
         Xs = rng.normal(size=(30, 8))
+        s2, Vt = pca_basis(Xs)
         res = pca_sweep(
-            Xs=Xs, X_scale=np.ones(8), x=Xs, ys=rng.normal(size=30),
+            Xs=Xs, s2=s2, Vt=Vt, X_scale=np.ones(8), x=Xs, ys=rng.normal(size=30),
             embeddings=emb, pca_k_values=[2, 3, 4, 5, 6], cluster_topn=10,
         )
         return [row["mean_coherence"] for row in res.df_joined]

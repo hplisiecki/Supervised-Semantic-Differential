@@ -1263,7 +1263,7 @@ def _summary_text(s, blocks) -> str:
 
     lines = s.text().rstrip("\n").split("\n")
     # Column widths and the closing "---" mirror the fixed-effects
-    # table of glmm's Summary.text() (glmm 0.6.0) - change together.
+    # table of glmm's Summary.text() (glmm 0.9.4) - change together.
     # The label column also fits the SSD labels.
     labels = [row[0] for _, _, rows in blocks for row in rows]
     name_w = max([12, *map(len, labels), *map(len, s.coef_names)])
@@ -1292,7 +1292,7 @@ class PLSTestView(TestView):
     _columns = ("name", "pvalue", "split_r2", "n_splits", "random_state")
     _default_name = "auto"
 
-    _DEFAULTS = dict(n_splits=50, seed=None, verbose=False)
+    _DEFAULTS = dict(n_splits=None, seed=None)
 
     def _run(self, name, params):
         """Dispatch to plskit and return (method that ran, info_dict)."""
@@ -1306,20 +1306,26 @@ class PLSTestView(TestView):
                 f"(got {name!r}). Pass kwargs only: "
                 f".test(n_splits=..., seed=...)."
             )
+        unknown = set(params) - set(self._DEFAULTS)
+        if unknown:
+            raise TypeError(
+                f"{type(self).__name__} got unexpected kwargs {sorted(unknown)!r}; "
+                f"accepted: {tuple(self._DEFAULTS)!r}"
+            )
         merged = {**self._DEFAULTS, **params}
         parent = self._parent
         n_comp = parent.fit_info.p_at_k or parent.fit_info.n_components or 1
-        # A fit with a formula is tested on its residualized x and y.
-        diag = parent._raw_diagnostics
+        n_splits = merged["n_splits"]
         r = plskit.pls1_confirmatory_test(
-            diag.get("x_resid", parent.x).astype(float, copy=False),
-            diag.get("y_resid", parent.y).astype(float, copy=False),
+            parent.x.astype(float, copy=False),
+            parent.y.astype(float, copy=False),
             int(n_comp),
             test_method="auto",
-            args={"n_splits": int(merged["n_splits"])},
+            args=None if n_splits is None else {"n_splits": int(n_splits)},
             pre_standardized=False,
             seed=merged["seed"],
-            verbose=merged["verbose"],
+            # A fit with a formula is tested with the same covariates.
+            covariates=parent._raw_diagnostics.get("covariates"),
         )
         info = {
             "pvalue": float(r.pvalue),
@@ -1731,8 +1737,7 @@ class ContinuousResult(_SingleResult):
         self._raw_diagnostics = dict(raw_diagnostics or {})
 
         # Stats describes the input y. The effect sizes stay in _y_scale, the
-        # unit beta was fit in: the residualized y's SD after fit_pls(formula),
-        # 1 on a non-Gaussian link scale.
+        # unit beta was fit in: y's SD, 1 on a non-Gaussian link scale.
         y_scale = float(_y_scale[0])
         x_norms = np.sqrt(np.einsum("ij,ij->i", x, x))[:, None]
         x_norms = np.maximum(x_norms, 1e-12)
@@ -1883,7 +1888,7 @@ class ContinuousResult(_SingleResult):
     def _model_summary_without_text(self):
         """``model.summary_object()`` without the ``_ssd_*`` coefficients.
 
-        Relies on the field names of glmm's ``Summary`` dataclass (glmm 0.6.0).
+        Relies on the field names of glmm's ``Summary`` dataclass (glmm 0.9.4).
         """
         from dataclasses import replace
 
@@ -2502,6 +2507,16 @@ class RegressionResult(_RegressionModelView, _MultiContainer):
         """One leaf per term, keyed by term label, also when a text's entry holds several terms."""
         from ssdiff.results.page import _regression_leaves
         return {key: leaf for _, key, leaf in _regression_leaves(self)}
+
+    def _zoom_path(self, key) -> str:
+        # Views are keyed by term, but a result of several texts is keyed by text name.
+        from ssdiff.results.page import _regression_leaves
+        name = next((n for n, k, _ in _regression_leaves(self) if k == key), None)
+        if name is None:
+            return f"result[{key!r}]"
+        if isinstance(self._leaves[name], RegressionResult):
+            return f"result[{name!r}][{key!r}]"
+        return f"result[{name!r}]"
 
     def _first_leaf(self) -> PCAOLSResult:
         first = next(iter(self._leaves.values()))

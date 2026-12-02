@@ -69,10 +69,31 @@ def standardize(X: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return Xs, mean, scale
 
 
+def pca_basis(Xc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Principal axes of column-centred *Xc* from the eigendecomposition of Xc'Xc.
+
+    Xc = U diag(s) V' gives Xc'Xc = V diag(s²) V', so the eigenvalues are the
+    squared singular values of Xc and the eigenvectors its right singular
+    vectors. The (d, d) Gram matrix is far cheaper to decompose than the tall
+    (n, d) Xc. Eigenvector signs are arbitrary; each axis is signed so its
+    largest-magnitude loading is positive (scikit-learn's ``svd_flip`` rule for
+    PCA). Mirrors ``.pca_basis`` in the R port — change together.
+
+    Returns
+    -------
+    s2 : (d,) squared singular values, descending
+    Vt : (d, d) principal axes, one per row
+    """
+    s2, V = np.linalg.eigh(Xc.T @ Xc)
+    s2, Vt = s2[::-1], V[:, ::-1].T
+    signs = np.sign(Vt[np.arange(len(Vt)), np.abs(Vt).argmax(axis=1)])
+    return s2, Vt * signs[:, None]
+
+
 def pca_fit_transform(
     X: np.ndarray, n_components: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """PCA via full SVD.
+    """PCA via :func:`pca_basis`.
 
     Parameters
     ----------
@@ -88,12 +109,12 @@ def pca_fit_transform(
     n = X.shape[0]
     mean = X.mean(axis=0)
     Xc = X - mean
-    U, S, Vt = np.linalg.svd(Xc, full_matrices=False)
+    s2, Vt = pca_basis(Xc)
 
     components = Vt[:n_components]
     z = Xc @ components.T
 
-    explained_var = (S**2) / (n - 1)
+    explained_var = s2 / (n - 1)
     total_var = explained_var.sum()
     evr = (
         explained_var[:n_components] / total_var

@@ -174,7 +174,7 @@ result = ssd.fit_regression(outcome, *, data=None,
 | `ssd_gradients` | `int` | `1` | Number of gradients returned, in `[1, K]`. At 1 the result is the standard fit alone. At N > 1 the K components are cut into N consecutive blocks with about equal shares of the squared coefficients, and the N parts of beta are rotated on the document scores as in `fit_pls`; leaves `result["dim-1"]` … `result["dim-N"]` with `stats` (`score_corr`, `cov_share`), `words`, `clusters`, `snippets` and no p-value. The leaves sum to `beta`, in `beta`'s units (the link scale for a non-Gaussian family), and are ordered by size in standardized space, largest first. `leaf.beta_norm` is a leaf's raw norm, so it need not descend. A leaf keeps the model's sign, so `score_corr` can be negative. `score_corr` and `cov_share` keep the covariates in, so with covariates, another family or random effects they are descriptive. The standard fit does not depend on it. N > 1 needs one plain `ssd()` term: `group*ssd()` or `age:ssd()` raises `ValueError`, and so do N > K and an aliased coefficient. A block with no weight raises `plskit.PlsKitError`, and so can a K above the rank of the document vectors, or a component whose singular value is close to zero. |
 | `gradients` | `"profiles" \| "factors"` | `"profiles"` | How the N parts are made at `ssd_gradients > 1`. `"profiles"` rotates them by varimax on the document scores and orders them by size. `"factors"` keeps the plain split into consecutive blocks along the principal components, unrotated, in block order. Both sum to `beta`. |
 | `verbose` | `bool` | `False` | Print progress. |
-| `pca_sweep_args` | `dict \| None` | `None` | Extra keyword arguments for the PCA-K sweep (e.g. `cluster_topn`, `auck_radius`, `save_tables`, `out_dir`). Ignored when `fixed_k` is set. A key that `fit_regression` sets itself (`Xs`, `X_scale`, `x`, `ys`, `embeddings`, `pca_k_values`, `verbose`) raises `ValueError`. |
+| `pca_sweep_args` | `dict \| None` | `None` | Extra keyword arguments for the PCA-K sweep (e.g. `cluster_topn`, `auck_radius`, `save_tables`, `out_dir`). Ignored when `fixed_k` is set. A key that `fit_regression` sets itself (`Xs`, `s2`, `Vt`, `X_scale`, `x`, `ys`, `embeddings`, `pca_k_values`, `verbose`) raises `ValueError`. |
 
 K is chosen by the sweep (OLS on standardized outcome, whatever the family, without interactions). The final model at that K is fit by `glmm`: the K component scores replace the `ssd()` term in the formula, and `result.model` holds that fit (response `_ssd_y`, components `_ssd_pca_1` … `_ssd_pca_K`). The p-value tests the text terms together: the formula without them against the full formula, both fit by ML on the same rows. An OLS model (Gaussian, no random effects) gives the F-test (`test.name == "f_test"`), and so do Gamma and inverse-Gaussian GLMs (Wald F); every other model gives the likelihood-ratio test (`"lrt"`). A column the formula uses must have no missing values in the retained documents. `ssd()` cannot go inside a random-effect term. Sweep diagnostics and `result.plot_sweep(path=None, dpi=300)` are available when `fixed_k is None`.
 
@@ -250,22 +250,22 @@ result = ssd.fit_pls(
     k_max=5,
     ssd_gradients=1,
     gradients="profiles",
-    n_splits=50,
+    n_splits=None,
     random_state=2137, test=True, verbose=False,
 )
 ```
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `outcome` | `array-like \| str` | — | The numeric outcome, one value per document: values, a column name of `data`, or a formula such as `"score ~ age + gender"`. A formula's left side is a column of `data` and its right side holds fixed covariates. The outcome and every column of the document vectors are regressed on them by OLS, and PLS and its test run on the residuals; split_exact permutes residuals against residuals (Kennedy, 1995); the test can run slightly liberal when the covariates use many degrees of freedom relative to n. Random effects and an `ssd()` term raise `ValueError` (use `fit_regression`). With a formula, `r2` is the R² of the residualized outcome, `docs.residual` has the covariates taken out, and `predict()` is not available. The covariates' own coefficients are not reported; use `fit_regression` for them. Missing values drop the document. |
+| `outcome` | `array-like \| str` | — | The numeric outcome, one value per document: values, a column name of `data`, or a formula such as `"score ~ age + gender"`. A formula's left side is a column of `data` and its right side holds fixed covariates. They go to plskit as `covariates`: plskit standardizes the outcome and the document vectors, takes the covariates out of both, and runs PLS on what is left; the tests permute under the covariates (Freedman–Lane), so they hold their size when the covariates use many degrees of freedom. `beta` is in SD units of the outcome itself. Random effects and an `ssd()` term raise `ValueError` (use `fit_regression`). With a formula, `r2` is the R² of the outcome with the covariates taken out, `docs.residual` has the covariates taken out, and `predict()` is not available. The covariates' own coefficients are not reported; use `fit_regression` for them. Missing values drop the document. |
 | `data` | DataFrame or `dict` of 1-D arrays | `None` | One row per document: the outcome column and the formula's covariates. |
-| `k` | `int \| "auto"` | `"auto"` | Number of PLS components. `int` fits at exactly that k. `"auto"` calls `plskit.pls1_find_k_optimal` (selector `r2_se`). The p-value is plskit's default split-half test (`test_method="auto"`: `split_exact` or `split_nb`, chosen from X alone; `result.test.name` says which ran) at the fitted `k`; with `k="auto"` it is the k=1 test. The diagnostic chain used to pick `k` is `split_nb`. |
+| `k` | `int \| "auto"` | `"auto"` | Number of PLS components. `int` fits at exactly that k. `"auto"` calls `plskit.pls1_find_k_optimal` (selector `r2_se`). The p-value is plskit's default split-half test (`test_method="auto"`: `split_exact` or `split_nb`, chosen from X alone; `result.test.name` says which ran) at the fitted `k`; with `k="auto"` it is the k=1 test. The diagnostic chain used to pick `k` is `split_nb`, or `split_exact` with a formula. |
 | `k_max` | `int` | `5` | Cap for `k="auto"`, clamped to `min(k_max, n-1, D)`. Ignored when `k` is an int. |
 | `ssd_gradients` | `int` | `1` | Number of gradients returned, in `[1, min(n-1, D)]`. At 1 the result is the standard fit alone. At N > 1, `plskit.profiles` cuts this fit's beta along the document PCs into N blocks with about equal shares of the squared coefficients and rotates the parts on the document scores, one leaf `result["dim-i"]` each. The leaves sum to `beta` and are ordered by size in standardized space, largest first. `leaf.beta_norm` is a leaf's raw norm, so it need not descend. A leaf keeps the model's sign, so `score_corr` can be negative. N does not depend on `k`, except with the two `components` modes, and an N above the rank of the fitted vectors raises `plskit.PlsKitError`. The standard fit (k selection, test, `beta`, `r2`, `docs`, `predict()`) does not depend on it. |
 | `gradients` | `"profiles" \| "factors" \| "components" \| "components_raw"` | `"profiles"` | How the N parts are made at `ssd_gradients > 1`. `"profiles"` rotates them by varimax on the document scores and orders them by size. `"factors"` keeps the plain split into consecutive blocks along the principal components, unrotated, in block order. `"components"` and `"components_raw"` split `beta` along the fit's k PLS weights instead, so `ssd_gradients` must equal k: part i is `beta` projected on weight i. `"components"` first rotates the weights by varimax against the vocabulary and orders the parts by size. `"components_raw"` keeps the unrotated weights, in PLS order. All four sum to `beta`. |
-| `n_splits` | `int` | `50` | Random splits for the split-half tests. |
+| `n_splits` | `int \| None` | `None` | Random splits for the split-half tests; `None` uses plskit's default. `fit_info.n_splits` is the count the test used. |
 | `random_state` | `int` | `2137` | Seed. |
-| `test` | `bool` | `True` | Run the confirmatory test. `False` skips it: `pvalue` is NaN, and k selection for `k="auto"` still runs. `result.test(n_splits=..., seed=...)` runs it later; with no arguments it uses 50 splits and no seed. |
+| `test` | `bool` | `True` | Run the confirmatory test. `False` skips it: `pvalue` is NaN, and k selection for `k="auto"` still runs. `result.test(n_splits=..., seed=...)` runs it later; with no arguments it uses plskit's default number of splits and no seed. |
 | `verbose` | `bool` | `False` | Print progress. |
 
 Returns a `PLSResult`. Re-run the significance test via `result.test(...)` — see [`results.md`](results.md). With `ssd_gradients=N > 1` it also has:
@@ -314,7 +314,7 @@ result = ssd.fit_multipls(outcome, *,
     ssd_gradients=None,              # None means q
     rotate=None,                     # None | "words" | "outcomes"
     outcome_groups=None,             # {"group": ["outcome_a", "outcome_b"], ...}
-    n_splits=50, n_perm=1000,
+    n_splits=None, n_perm=1000,
     random_state=2137, verbose=False,
 )
 ```
@@ -326,7 +326,7 @@ result = ssd.fit_multipls(outcome, *,
 | `ssd_gradients` | `int \| None` | `None` | Number of dimensions, in `[1, min(q, n-1, D)]`. `None` means `q`, or with `outcome_groups` the number of rotation target rows. At `q` every component is kept, so `cov_explained` is 1 by construction. Raises if plskit keeps fewer components. |
 | `rotate` | `None \| "words" \| "outcomes"` | `None` | `None` keeps the SVD dimensions. `"words"`: varimax against the projection of the leading vocabulary rows (up to 50,000) onto the word-space directions. `"outcomes"`: varimax against the outcome loadings, or the group rows when `outcome_groups` is set. At `ssd_gradients = q` without groups it takes `R = V'` with no varimax, so each dimension loads 1 on one outcome. |
 | `outcome_groups` | `dict[str, list[str]] \| None` | `None` | Only with `rotate="outcomes"`. Each group is one rotation target row, the mean of its outcomes' loadings. Outcomes in no group keep their own row. An unknown name, an outcome in two groups, or an empty group raises. `ssd_gradients` cannot exceed the number of target rows. |
-| `n_splits` | `int` | `50` | Random splits for the LV1 test. |
+| `n_splits` | `int \| None` | `None` | Random splits for the LV1 test; `None` uses plskit's default. |
 | `n_perm` | `int` | `1000` | Permutations for the LV1 test. |
 | `random_state`, `verbose` | — | `2137`, `False` | Seed and progress output. |
 

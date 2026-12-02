@@ -25,8 +25,8 @@ What you get is a **wordpack**: one file with the word vectors, the tokenizer an
 
 | tag | full name | words | use it for |
 |---|---|---|---|
-| `en`, `en-dolma`, `default` | `en-glove2024-dolma-1` | 1,200,000 | informal or recent text: comments, social media, open survey answers, forums |
-| `en-wiki` | `en-glove2024-wikigiga-1` | 1,291,146 | formal text: news, essays, reports, older press |
+| `en`, `en-dolma`, `default` | `en-glove2024-dolma-2` | 1,108,341 | informal or recent text: comments, social media, open survey answers, forums |
+| `en-wiki` | `en-glove2024-wikigiga-2` | 1,154,380 | formal text: news, essays, reports, older press |
 
 ```python
 emb = Embeddings.load("en-wiki")
@@ -49,9 +49,9 @@ emb = Embeddings.load("en-glove2024-dolma-1")   # full name: always this file
 Use the full name in scripts whose results must be reproducible. A fit records it for you:
 
 ```python
-emb.name, emb.version    # ("en-glove2024-dolma", "1")
-ssd.tokenizer            # "wordpack:en-glove2024-dolma-1"
-result.report()          # the "embeddings" row reads en-glove2024-dolma-1
+emb.name, emb.version    # ("en-glove2024-dolma", "2")
+ssd.tokenizer            # "wordpack:en-glove2024-dolma-2"
+result.report()          # the "embeddings" row reads en-glove2024-dolma-2
 ```
 
 A tag is checked first: `Embeddings.load("en")` loads the pack even when a file called `en` is in the working directory. Write `"./en"` to load that file. A full name is used only when no file exists at that path. A name that is no tag, no file and no full name raises `FileNotFoundError`, and the message lists the tags.
@@ -119,6 +119,6 @@ Any tool can make the tokens. `examples/custom_embedding.py` lemmatizes with spa
 | Message | What it means |
 |---|---|
 | `No wordpack tag or file named 'glove'. Tags: default, en, en-dolma, en-wiki.` | There is no file at that path and no pack with that tag. Check the path. |
-| `No wordpack named 'en-glove2024-dolma-2'. Versions of en-glove2024-dolma: 1.` | The pack exists, but not in that version. |
-| `Wordpack 'en-glove2024-dolma-1' is not in the cache (<dir>) and cannot be downloaded: no host answered for index.json …` | The pack is not in the local cache, and the pack list cannot be read: no internet connection, or the host is down. A full name that is already in the cache still loads. |
+| `No wordpack named 'en-glove2024-dolma-3'. Versions of en-glove2024-dolma: 1, 2.` | The pack exists, but not in that version. |
+| `Wordpack 'en-glove2024-dolma-2' is not in the cache (<dir>) and cannot be downloaded: no host answered for index.json …` | The pack is not in the local cache, and the pack list cannot be read: no internet connection, or the host is down. A full name that is already in the cache still loads. |
 | `… Upgrade ssdiff.` | The pack is newer than this `ssdiff` can read. |

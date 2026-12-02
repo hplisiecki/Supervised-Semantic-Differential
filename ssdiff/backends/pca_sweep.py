@@ -121,6 +121,8 @@ def _cluster_from_indices(
 def pca_sweep(
     *,
     Xs: np.ndarray,
+    s2: np.ndarray,
+    Vt: np.ndarray,
     X_scale: np.ndarray,
     x: np.ndarray,
     ys: np.ndarray,
@@ -147,6 +149,9 @@ def pca_sweep(
     ----------
     Xs : (n, D) array
         Standardized document vectors.
+    s2, Vt : arrays
+        PCA basis of ``Xs`` from :func:`ssdiff.utils.math.pca_basis`: squared
+        singular values (descending) and principal axes as rows.
     X_scale : (D,) array
         Column standard deviations (``scaler.scale_``).
     x : (n, D) array
@@ -189,10 +194,12 @@ def pca_sweep(
     n, D = Xs.shape
     X_scale_safe = np.where(X_scale > 1e-12, X_scale, 1.0)
 
-    # Precompute full SVD once — each K just slices the first K components.
-    U_full, S_full, Vt_full = np.linalg.svd(Xs, full_matrices=False)
-    explained_var_full = (S_full ** 2) / (n - 1)
+    # Each K slices the first K axes of the caller's PCA basis.
+    explained_var_full = s2 / (n - 1)
     total_var_full = float(explained_var_full.sum())
+    # The PC scores z = Xs V_K have z'z = V_K' (V diag(s²) V') V_K = diag(s_1², …, s_K²),
+    # so the OLS weights z'ys / s² need only Xs'ys, computed once for all K.
+    Xty = Xs.T @ ys
 
     # ---- Pass 1: per-K linear algebra (cheap, no embedding lookups) -------
     # Each record is (ok, K, var_expl, gradient, beta_delta).
@@ -205,15 +212,20 @@ def pca_sweep(
             if max_k < 1:
                 raise ValueError(f"PCA_K={K} too large for data (n={n}, D={D})")
 
-            components_k = Vt_full[:max_k]               # (max_k, D)
-            z = Xs @ components_k.T                       # (n, max_k)
+            # Past the rank of Xs the last variance is rounding noise (near 0, or
+            # negative from eigh), and dividing by it below gives a huge beta of
+            # arbitrary sign.
+            if s2[max_k - 1] <= 1e-10 * s2[0]:
+                raise ValueError(f"PCA_K={K} exceeds the rank of the document vectors")
+
+            components_k = Vt[:max_k]                     # (max_k, D)
             var_expl = (
                 float(explained_var_full[:max_k].sum() / total_var_full * 100)
                 if total_var_full > 0 else 0.0
             )
 
-            # OLS in PCA space via the normal equations
-            w_reg = np.linalg.solve(z.T @ z, z.T @ ys)
+            # OLS in PCA space: z'z is diagonal (see Xty above)
+            w_reg = (components_k @ Xty) / s2[:max_k]
 
             # Back-project to document space
             beta = (components_k.T @ w_reg) / X_scale_safe
@@ -245,8 +257,9 @@ def pca_sweep(
 
     # ---- Pass 2: one batched GEMM for all valid K's, both sides -----------
     # emb_n is the cached, restricted, L2-normalized vocab matrix; the matmul
-    # is float32 to match the per-K path's dtype (similar_by_vector casts to
-    # float32), so argpartition produces identical rankings.
+    # is float32 to match the neighbour lookup on a fitted result
+    # (cluster_top_neighbors -> similar_by_vector, which casts to float32),
+    # so argpartition produces identical rankings.
     emb_n_full = embeddings.vectors
     restrict = min(_RESTRICT_VOCAB, emb_n_full.shape[0])
     emb_n = emb_n_full[:restrict]
@@ -365,7 +378,9 @@ def pca_sweep(
         r["joint_score"] = float(joint_score[i]) if np.isfinite(joint_score[i]) else np.nan
 
     # --- Choose best K ---
-    finite_mask = np.isfinite(joint_score)
+    # A skipped K has NaN var_explained, but AUCK averages its neighbours, so
+    # its joint_score can be finite; it must not be chosen.
+    finite_mask = np.isfinite(joint_score) & np.isfinite(var_explained)
     if finite_mask.any():
         joint_vals = joint_score[finite_mask]
         ks = pca_ks[finite_mask]

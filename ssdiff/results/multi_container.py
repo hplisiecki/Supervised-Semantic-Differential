@@ -107,7 +107,7 @@ class _ShimView:
             return save_line
         fk = repr(first)
         return (
-            f"Zoom:   result[{fk}].{self._view_name}   → {leaf_type} "
+            f"Zoom:   {self._container._zoom_path(first)}.{self._view_name}   → {leaf_type} "
             f"(canonical)\n"
             f"        this_shim[{fk}]             → same "
             f"(power-user shortcut)\n"
@@ -154,6 +154,7 @@ class _MultiContainer(Result):
     - ``.stats``, ``.test`` — omnibus stats + the one rerunnable test
     - ``_key_to_str(key) -> str`` — filename / sheet / JSON-key form
     - ``_key_repr(key) -> str`` — human-readable form for headings / repr
+    - ``_zoom_path(key) -> str`` — expression for a view key in the zoom hint
     - per-subclass ``report()`` assembly
     """
 
@@ -164,6 +165,10 @@ class _MultiContainer(Result):
 
     def _key_repr(self, key: Hashable) -> str:
         return repr(key)
+
+    def _zoom_path(self, key: Hashable) -> str:
+        """The expression that reaches a view's leaf from the container, for the zoom hint."""
+        return f"result[{key!r}]"
 
     def __getitem__(self, key):
         return self._leaves[key]

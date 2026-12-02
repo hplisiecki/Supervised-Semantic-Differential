@@ -26,7 +26,7 @@ from ssdiff.backends.regression import (
 )
 from ssdiff.embeddings import Embeddings
 from ssdiff.results.schema import TermTest
-from ssdiff.utils.math import _categorical_mask, chi2_sf, f_sf, pca_fit_transform, standardize
+from ssdiff.utils.math import _categorical_mask, chi2_sf, f_sf, pca_basis, standardize
 from ssdiff.utils.text import build_docs_from_preprocessed, preprocess_texts_wordpack
 from ssdiff.utils.vectors import build_and_normalize_doc_vectors, compute_global_sif
 
@@ -294,12 +294,6 @@ def _regression_gradients(p, w_reg: np.ndarray, n: int, gradients: str) -> dict:
     """
     from ssdiff.backends.pls import gradient_dims, split_beta
 
-    bad = np.flatnonzero(~np.isfinite(w_reg))
-    if bad.size:
-        raise ValueError(
-            f"ssd_gradients: component {bad[0] + 1} has a coefficient glmm could "
-            "not estimate (aliased)."
-        )
     V = p.components.T
     f = split_beta(V @ w_reg, p.Xs @ V @ V.T, n, gradients)
     return gradient_dims(f, p.Xs, p.ys, p.X_scale)
@@ -384,11 +378,13 @@ def _fit_regression(
         )
         ys = standardize(rows.y.reshape(-1, 1))[0].ravel()
         Xs, X_mean, X_scale = standardize(rows.x)
+        # One PCA basis per text: the sweep slices it per K and the final fit reuses it.
+        s2, Vt = pca_basis(Xs)
 
         if fixed_k is None:
             from ssdiff.backends.pca_sweep import pca_sweep
             reserved = {
-                "Xs", "X_scale", "x", "ys", "embeddings",
+                "Xs", "s2", "Vt", "X_scale", "x", "ys", "embeddings",
                 "pca_k_values", "verbose",
             }
             extra = dict(pca_sweep_args) if pca_sweep_args else {}
@@ -404,6 +400,8 @@ def _fit_regression(
                 extra["prefix"] = f"{extra['prefix']}_{name}" if "prefix" in extra else name
             sweep_result = pca_sweep(
                 Xs=Xs,
+                s2=s2,
+                Vt=Vt,
                 X_scale=X_scale,
                 x=rows.x,
                 ys=ys,
@@ -418,7 +416,8 @@ def _fit_regression(
             sweep_result = None
 
         max_comp = min(n_pca, Xs.shape[0], Xs.shape[1])
-        z, components, _ = pca_fit_transform(Xs, max_comp)
+        components = Vt[:max_comp]
+        z = Xs @ components.T
         prefix = f"_ssd_{name}_pca_" if several else "_ssd_pca_"
         parts[name] = SimpleNamespace(
             rows=rows, Xs=Xs, ys=ys, X_mean=X_mean, X_scale=X_scale, sweep_result=sweep_result,
@@ -541,12 +540,14 @@ def _fit_regression(
         leaves = {}
         for key, members in p.groups.items():
             w_reg = np.array([fit.beta[pos] for _, pos in members])
-            if np.isnan(w_reg).any():
+            bad = np.flatnonzero(~np.isfinite(w_reg))
+            if bad.size:
                 # glmm reports an aliased coefficient as NaN, which would fill all of beta.
                 raise ValueError(
-                    f"The coefficients of '{key}' cannot all be estimated (aliased), e.g. a "
-                    "factor level with fewer documents than components. Merge or drop that "
-                    "level, or set a smaller fixed_k."
+                    f"The coefficients of '{key}' cannot all be estimated (aliased): "
+                    f"component {bad[0] + 1} has no estimate, e.g. a factor level with fewer "
+                    "documents than components. Merge or drop that level, or set a "
+                    "smaller fixed_k."
                 )
             if linear:
                 w_reg = w_reg / _y_scale[0]
@@ -555,8 +556,8 @@ def _fit_regression(
             # positively with y.
             beta = (p.components.T @ w_reg) / scale
             # score_corr and cov_share use the raw standardized x and y, the
-            # covariates not removed: SSD._residualize covers fixed effects
-            # only, not GLM families or random effects.
+            # covariates not removed: taking them out (as fit_pls does) covers
+            # fixed effects only, not GLM families or random effects.
             dims = _regression_gradients(p, w_reg, ssd_gradients, gradients) if ssd_gradients > 1 else None
             leaf = PCAOLSResult(
                 backend="PCA+OLS" if linear and not fit.re_groups else "PCA+GLMM",
@@ -902,11 +903,12 @@ class SSD:
                 "Fill or drop those rows before fitting."
             )
 
-    def _residualize(self, rows: _Rows) -> tuple[np.ndarray, np.ndarray]:
-        """The document vectors and y with the formula's fixed effects regressed out by OLS.
+    @staticmethod
+    def _covariates(rows: _Rows) -> np.ndarray | None:
+        """The formula's fixed-effects design without its intercept column; None when nothing is left.
 
-        One glmm fit per column of x: glmm builds the design from the formula
-        (factors, interactions) but exposes no design matrix to project with.
+        plskit adds its own intercept, so leaving glmm's out keeps
+        ``covariate_coef`` aligned with the formula's terms.
         """
         import glmm
 
@@ -917,17 +919,14 @@ class SSD:
                 "fit_pls() takes fixed covariates only, but the formula has random "
                 "effects. Use fit_regression() for random effects."
             )
-        fit = glmm.fit(self._data_with(rows, _ssd_y=rows.y), f"_ssd_y ~ {rhs}")
-        self._check_nobs(rows, fit)
-        y_res = np.asarray(fit.residuals(), dtype=float)
-        x_res = np.column_stack([
-            np.asarray(
-                glmm.fit(self._data_with(rows, _ssd_x=rows.x[:, j]), f"_ssd_x ~ {rhs}").residuals(),
-                dtype=float,
-            )
-            for j in range(rows.x.shape[1])
-        ])
-        return x_res, y_res
+        try:
+            Z, names = glmm.model_matrix(rows.data, f"~ {rhs}")
+        except ValueError as e:
+            if "missing value" not in str(e):
+                raise
+            raise ValueError(f"The formula's columns have missing values in kept documents: {e}") from e
+        Z = Z[:, [nm != "(Intercept)" for nm in names]]
+        return Z if Z.shape[1] else None
 
     def _base_result_kwargs(self, rows: _Rows) -> dict:
         """Common kwargs for result object construction.
@@ -962,7 +961,7 @@ class SSD:
         k_max: int = 5,
         ssd_gradients: int = 1,
         gradients: Literal["profiles", "factors", "components", "components_raw"] = "profiles",
-        n_splits: int = 50,
+        n_splits: int | None = None,
         random_state: int = 2137,
         test: bool = True,
         verbose: bool = False,
@@ -980,17 +979,19 @@ class SSD:
         arXiv:2609.36307). It runs split_exact (permutation-calibrated
         split-half test) or split_nb (the same statistic with an asymptotic
         correction), chosen from X alone; ``result.test.name`` says which
-        ran. The ``find_k_optimal`` diagnostic chain stays on split_nb.
+        ran. The ``find_k_optimal`` diagnostic chain runs split_nb, or
+        split_exact with a formula.
         For ``k="auto"`` the reported p-value is the **same sample k=1
         confirmatory** test — independent of the ``find_k_optimal``
         selection that picks ``k_star`` for the actual fit.
 
-        With a formula (``"y ~ age + gender"``), y and every column of the
-        document vectors are first regressed on the formula's fixed effects by
-        OLS, and PLS runs on the residuals (Frisch–Waugh–Lovell). split_exact permutes the residualized
-        y against the residualized vectors (Kennedy, 1995); the test can run
-        slightly liberal when the covariates use many degrees of freedom
-        relative to n.
+        With a formula (``"y ~ age + gender"``), the formula's fixed effects
+        go to plskit as ``covariates``: y and the document vectors are
+        standardized, plskit takes the covariates out of both, and PLS runs
+        on what is left (Frisch–Waugh–Lovell). The tests permute under the
+        covariates (Freedman–Lane), so they hold their size when the
+        covariates use many degrees of freedom. ``beta`` is in SD units of
+        y itself.
 
         Parameters
         ----------
@@ -1001,7 +1002,7 @@ class SSD:
             ``data`` and whose right side holds the fixed covariates. Random
             effects such as ``(1 | ID)`` raise ``ValueError``: use
             :meth:`fit_regression` for them. With a formula, ``r2`` is the R²
-            of the residualized y, ``docs.residual`` has the covariates
+            of y with the covariates taken out, ``docs.residual`` has the covariates
             taken out, and ``predict()`` is not available. The covariates'
             own coefficients are not reported: use :meth:`fit_regression`
             for them. Missing values drop the document.
@@ -1048,16 +1049,17 @@ class SSD:
             weight i, and the parts are ordered by size, largest first.
             ``"components_raw"`` is the same projection on the unrotated
             weights, in PLS order. All four sum to ``beta``.
-        n_splits : int, default 50
-            Random splits for the split-half tests.
+        n_splits : int, optional
+            Random splits for the split-half tests (default: plskit's).
+            ``fit_info.n_splits`` is the count the test used.
         random_state : int, default 2137
             Random seed.
         test : bool, default True
             ``False`` skips the confirmatory test: ``pvalue`` is ``NaN`` and
             ``result.test`` is left not run. Choosing k for ``k="auto"``
             still runs. ``result.test(n_splits=..., seed=...)`` runs the
-            skipped test later; with no arguments it uses 50 splits and no
-            seed, not this fit's ``n_splits`` and ``random_state``.
+            skipped test later; with no arguments it uses plskit's default
+            splits and no seed, not this fit's ``n_splits`` and ``random_state``.
         verbose : bool
 
         Returns
@@ -1068,8 +1070,8 @@ class SSD:
         ------
         ValueError
             On 2-D or categorical y, constant y, an invalid ``k``,
-            ``ssd_gradients`` or ``gradients``, ``ssd_gradients`` other than
-            k with ``gradients="components"`` or ``"components_raw"``, or a
+            ``ssd_gradients`` or ``gradients``, ``ssd_gradients > 1`` other
+            than k with ``gradients="components"`` or ``"components_raw"``, or a
             gradient that is zero.
         plskit.PlsKitError
             When ``ssd_gradients`` exceeds the rank of the fitted vectors, or
@@ -1112,27 +1114,30 @@ class SSD:
                 "PLS1 is undefined when y is constant."
             )
 
-        x_fit, y_fit = rows.x, rows.y
-        if formula is not None:
-            x_fit, y_fit = self._residualize(rows)
-            if float(np.std(y_fit)) <= 1e-8 * y_std:
+        ys_2d, _y_mean, _y_scale = standardize(rows.y.reshape(-1, 1))
+        ys = ys_2d.ravel()
+        Xs, X_mean, X_scale = standardize(rows.x)
+        # plskit takes the covariates out itself (Freedman–Lane in its tests):
+        # it standardizes first, then takes the residual on [1, Z]. Xt and yt
+        # are that same residual, for the parts computed after the fit.
+        Z = self._covariates(rows) if formula is not None else None
+        Xt, yt = Xs, ys
+        if Z is not None:
+            A = np.column_stack([np.ones(n_kept), Z])
+            B = np.column_stack([Xs, ys])
+            R = B - A @ np.linalg.lstsq(A, B, rcond=None)[0]
+            Xt, yt = R[:, :-1], R[:, -1]
+            if float(np.std(yt)) <= 1e-8:
                 raise ValueError(
                     "The formula's covariates explain y fully, so no variance "
                     "is left for the text."
                 )
-
-        ys_2d, _y_mean, _y_scale = standardize(y_fit.reshape(-1, 1))
-        ys = ys_2d.ravel()
-        Xs, X_mean, X_scale = standardize(x_fit)
-        if formula is not None:
-            # Residuals have mean 0. docs.y_hat centers on y's own mean and on
-            # the raw vectors' mean; _y_scale stays the residual sd, the unit
-            # beta was fit in.
-            _y_mean, X_mean = np.atleast_1d(np.mean(rows.y)), rows.x.mean(axis=0)
+        split_args = {} if n_splits is None else {"n_splits": int(n_splits)}
 
         find_k_raw = None
         test_name = None
         pvalue = float("nan")
+        n_splits_used = None
         if k == "auto":
             eff_k_max = max(min(int(k_max), n_kept - 1, D), 1)
             if verbose:
@@ -1140,14 +1145,16 @@ class SSD:
                     f"[fit_pls] auto-selecting k via find_k_optimal "
                     f"(selector=r2_se, k_max={eff_k_max})"
                 )
+            # split_nb refuses covariates.
+            diagnostic = "split_nb" if Z is None else "split_exact"
             find_k_raw = plskit.pls1_find_k_optimal(
                 Xs, ys, eff_k_max,
                 selector="r2_se",
-                diagnostic="split_nb",
-                args={"n_folds": 5, "n_splits": int(n_splits)},
+                diagnostic=diagnostic,
+                args={"n_folds": 5, **split_args},
                 pre_standardized=True,
                 seed=random_state,
-                verbose=verbose,
+                covariates=Z,
             )
             k_star = int(find_k_raw.k_star)
             if k_star < 1:
@@ -1163,31 +1170,13 @@ class SSD:
                     )
                     path_max = float(np.nanmax(find_k_raw.pvalues[:k_star]))
                     print(
-                        f"[fit_pls] diagnostic chain (split_nb, k=1..{k_star}): "
+                        f"[fit_pls] diagnostic chain ({find_k_raw.diagnostic}, k=1..{k_star}): "
                         f"{chain}"
                     )
                     print(
                         f"        path-max: {path_max:.3g}  "
                         f"[same-sample]"
                     )
-            if test:
-                if verbose:
-                    print(
-                        f"[fit_pls] running k=1 confirmatory test "
-                        f"(test_method='auto', n_splits={n_splits})"
-                    )
-                r = plskit.pls1_confirmatory_test(
-                    Xs, ys, 1,
-                    test_method="auto",
-                    args={"n_splits": int(n_splits)},
-                    pre_standardized=True,
-                    seed=random_state,
-                    verbose=verbose,
-                )
-                pvalue = float(r.pvalue)
-                test_name = r.test_method
-                if verbose:
-                    print(f"[fit_pls] p-value (k=1, {test_name}) = {pvalue:.6g}")
             n_comp = k_star
             p_at_k = 1
         elif isinstance(k, int):
@@ -1199,43 +1188,54 @@ class SSD:
                     f"Cannot fit PLS: need at least 2 samples and 1 feature, "
                     f"got n={n_kept}, features={D}, requested k={k}"
                 )
-            if test:
-                r = plskit.pls1_confirmatory_test(
-                    Xs, ys, n_comp,
-                    test_method="auto",
-                    args={"n_splits": int(n_splits)},
-                    pre_standardized=True,
-                    seed=random_state,
-                    verbose=verbose,
-                )
-                pvalue = float(r.pvalue)
-                test_name = r.test_method
             p_at_k = n_comp
         else:
             raise ValueError(f"k must be int or 'auto', got {k!r}")
-        if gradients in ("components", "components_raw") and ssd_gradients != n_comp:
+        if (ssd_gradients > 1 and gradients in ("components", "components_raw")
+                and ssd_gradients != n_comp):
             raise ValueError(
                 f"gradients={gradients!r} needs ssd_gradients equal to the fit's "
                 f"k={n_comp}; got ssd_gradients={ssd_gradients}"
             )
+        if test:
+            if verbose:
+                print(f"[fit_pls] running k={p_at_k} confirmatory test (test_method='auto')")
+            r = plskit.pls1_confirmatory_test(
+                Xs, ys, p_at_k,
+                test_method="auto",
+                args=split_args or None,
+                pre_standardized=True,
+                seed=random_state,
+                covariates=Z,
+            )
+            pvalue = float(r.pvalue)
+            test_name = r.test_method
+            n_splits_used = r.n_splits
+            if verbose:
+                print(f"[fit_pls] p-value (k={p_at_k}, {test_name}) = {pvalue:.6g}")
 
         m = plskit.pls1_fit(
-            Xs, ys, k=n_comp, pre_standardized=True, seed=random_state,
+            Xs, ys, k=n_comp, pre_standardized=True, seed=random_state, covariates=Z,
         )
         T, W, coef = m.T, m.W, m.coef
 
-        y_pred = Xs @ coef
-        stats = self._compute_fit_stats(ys, y_pred, W.shape[1])
+        y_pred = Xt @ coef
+        stats = self._compute_fit_stats(yt, y_pred, W.shape[1])
 
+        # coef is on the scale of Xs; Xt is not rescaled, so beta keeps this rule.
         scale = np.where(X_scale > 1e-12, X_scale, 1.0)
         beta = coef / scale
 
         dims = None
         if ssd_gradients > 1 and gradients in ("profiles", "factors"):
-            dims = gradient_dims(split_beta(m, Xs, ssd_gradients, gradients), Xs, ys, scale)
+            # plskit.profiles refuses a model fitted with covariates; coef on Xt
+            # gives profiles that basis, and factors the same parts as
+            # factors(m, Xs, covariates=Z).
+            src = m if Z is None else coef
+            dims = gradient_dims(split_beta(src, Xt, ssd_gradients, gradients), Xt, yt, scale)
         elif ssd_gradients > 1:
             L = word_target(self.embeddings.vectors, W, X_mean, X_scale) if gradients == "components" else None
-            dims = gradient_dims(split_components(W, coef, L), Xs, ys, scale, rotate="words")
+            dims = gradient_dims(split_components(W, coef, L), Xt, yt, scale, rotate="words")
 
         kwargs = self._base_result_kwargs(rows)
         kwargs["_y_mean"] = _y_mean
@@ -1247,20 +1247,20 @@ class SSD:
             "component_scores": T,
             "component_weights": W,
         }
+        if Z is not None:
+            # .test() reruns with these covariates on the raw x and y.
+            raw_diagnostics["covariates"] = Z
         if formula is not None:
-            # .test() reruns on these, not on the raw x and y.
-            raw_diagnostics["x_resid"] = x_fit
-            raw_diagnostics["y_resid"] = y_fit
-            # The PLS fit's own residual on the residualized y, so the
-            # covariates are taken out of docs.residual too. No glmm fit of
-            # the covariates with the text score: beta was fitted to the same
-            # y, so that fit's SEs and p-values come out too small at D ≈ n.
-            kwargs["residuals"] = (ys - y_pred) * float(_y_scale[0])
+            # The PLS fit's own residual on the adjusted y, so the covariates
+            # are taken out of docs.residual too. No glmm fit of the
+            # covariates with the text score: beta was fitted to the same y,
+            # so that fit's SEs and p-values come out too small at D ≈ n.
+            kwargs["residuals"] = (yt - y_pred) * float(_y_scale[0])
 
         if test:
             test_info = {
                 "pvalue": pvalue,
-                "n_splits": int(n_splits),
+                "n_splits": n_splits_used,
                 "random_state": random_state,
             }
         else:
@@ -1273,7 +1273,7 @@ class SSD:
             fit_info={
                 "n_components": n_comp,
                 "p_at_k": p_at_k,
-                "n_splits": int(n_splits),
+                "n_splits": n_splits_used,
                 "random_state": random_state,
                 "formula": formula,
                 "ssd_gradients": ssd_gradients,
@@ -1300,7 +1300,7 @@ class SSD:
         ssd_gradients: int | None = None,
         rotate: Literal["words", "outcomes"] | None = None,
         outcome_groups: dict[str, list[str]] | None = None,
-        n_splits: int = 50,
+        n_splits: int | None = None,
         n_perm: int = 1000,
         random_state: int = 2137,
         verbose: bool = False,
@@ -1351,8 +1351,8 @@ class SSD:
             target row, the mean of its outcomes' loadings; outcomes in no
             group keep their own row. Names refer to ``outcome_names``.
             ``ssd_gradients`` must not exceed the number of target rows.
-        n_splits : int, default 50
-            Random splits for the test.
+        n_splits : int, optional
+            Random splits for the test (default: plskit's).
         n_perm : int, default 1000
             Permutations for the test; unused when split_nb runs.
         random_state : int, default 2137
@@ -1479,19 +1479,18 @@ class SSD:
         if verbose:
             print(
                 f"[fit_multipls] running LV1 test "
-                f"(test_method='auto', n_splits={n_splits}, n_perm={n_perm})"
+                f"(test_method='auto', n_perm={n_perm})"
             )
         r = plskit.pls3_confirmatory_test(
             Xs, Ys, 1,
             test_method="auto",
-            args={"n_perm": int(n_perm), "n_splits": int(n_splits)},
+            args={"n_perm": int(n_perm), **({} if n_splits is None else {"n_splits": int(n_splits)})},
             seed=random_state,
-            verbose=verbose,
         )
         test_info = {
             "pvalue": float(r.pvalue),
             "statistic": float(r.statistic),
-            "n_splits": int(n_splits),
+            "n_splits": r.n_splits,
             "n_perm": r.n_perm,
             "random_state": random_state,
         }
