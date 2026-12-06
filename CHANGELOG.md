@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1.1
+
+- The PCA sweep of `fit_regression` now ranks neighbours exactly as a fitted result's neighbour lookup does. Before, near-tied neighbours could change order, so the sweep's clusters, and so its scores and possibly the chosen K, differed from the clusters of the same gradient.
+
 ## 4.1.0
 
 - Needs `plskit>=0.11.0,<0.12.0` and `glmm>=0.9.4,<0.10.0`.

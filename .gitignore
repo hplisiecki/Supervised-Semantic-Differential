@@ -33,3 +33,6 @@ venv/
 # OS junk
 .DS_Store
 Thumbs.db
+
+# tagit tag formats (local)
+.tag

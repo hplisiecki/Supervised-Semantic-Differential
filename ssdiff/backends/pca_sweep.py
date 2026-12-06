@@ -63,7 +63,7 @@ def _top_indices_filtered(
     """Return top-``topn`` filtered vocab indices from a similarity column.
 
     Mirrors :func:`~ssdiff.utils.neighbors.filtered_neighbors` but takes a
-    precomputed similarity column so a batched GEMM can fan out to many K's.
+    precomputed similarity column.
     """
     V = sim_col.shape[0]
     cand = min(cand, V)
@@ -255,11 +255,12 @@ def pca_sweep(
             records.append((False, int(K), float("nan"), None, float("nan")))
             beta_prev = None
 
-    # ---- Pass 2: one batched GEMM for all valid K's, both sides -----------
-    # emb_n is the cached, restricted, L2-normalized vocab matrix; the matmul
-    # is float32 to match the neighbour lookup on a fitted result
-    # (cluster_top_neighbors -> similar_by_vector, which casts to float32),
-    # so argpartition produces identical rankings.
+    # ---- Pass 2: neighbour similarities, one gradient at a time -----------
+    # emb_n is the cached, restricted, L2-normalized vocab matrix. Each
+    # similarity column is a float32 matrix-vector product of a unit-length
+    # float32 gradient, the same arithmetic as similar_by_vector, so the
+    # rankings match the neighbour lookup on a fitted result. One batched
+    # matrix-matrix product would round differently and reorder near-ties.
     emb_n_full = embeddings.vectors
     restrict = min(_RESTRICT_VOCAB, emb_n_full.shape[0])
     emb_n = emb_n_full[:restrict]
@@ -267,23 +268,10 @@ def pca_sweep(
     def skip(word):
         return skip_neighbor(embeddings, word)
 
-    valid_records = [r for r in records if r[0]]
-    if valid_records:
-        cols = []
-        for _ok, _K, _var, gradient, _bd in valid_records:
-            cols.append(gradient)
-            cols.append(-gradient)
-        # Stack as (D, 2 * N_valid) and cast once to embedding dtype.
-        B = np.stack(cols, axis=1).astype(emb_n.dtype, copy=False)
-        sims_all = emb_n @ B                              # (V, 2 * N_valid)
-    else:
-        sims_all = None
-
     # ---- Pass 3: filter + cluster per (K, side); aggregate per K ----------
     from ssdiff.utils import _progress
 
     rows: list[dict] = []
-    col = 0
     for ok, K, var_expl, gradient, beta_delta in _progress(
         records, verbose=verbose, total=len(records), desc="PCA sweep",
     ):
@@ -301,8 +289,9 @@ def pca_sweep(
             continue
 
         clusters: list[dict] = []
-        for side, side_off in (("pos", 0), ("neg", 1)):
-            sim_col = sims_all[:, col + side_off]
+        for side in ("pos", "neg"):
+            vec = np.asarray(gradient if side == "pos" else -gradient, dtype=np.float32)
+            sim_col = emb_n @ (vec / np.linalg.norm(vec))
             try:
                 indices = _top_indices_filtered(
                     sim_col, keys, skip,
@@ -315,7 +304,6 @@ def pca_sweep(
                 ))
             except ValueError:
                 continue
-        col += 2
 
         overall = _overall_interpretability(clusters, weight_by_size=weight_by_size)
         rows.append(dict(
